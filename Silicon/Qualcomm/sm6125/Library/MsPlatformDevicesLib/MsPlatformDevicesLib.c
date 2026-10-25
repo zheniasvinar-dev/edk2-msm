@@ -24,6 +24,7 @@ VOID BootLinuxProbe(VOID);
 #endif
 
 #if LAUREL_BOOT_DIAGNOSTIC
+VOID InstallReadCompatibility(VOID);
 STATIC EFI_EVENT mHandoffEvent;
 
 STATIC VOID EFIAPI HandoffProbe(EFI_EVENT Event, VOID *Context) {
@@ -192,6 +193,9 @@ VOID EFIAPI PlatformSetup(VOID) {
   Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Handles);
   DEBUG((DEBUG_ERROR, "Block I/O handles: %u (including logical partitions)\n", EFI_ERROR(Status) ? 0 : Count));
   if (!EFI_ERROR(Status)) FreePool(Handles);
+#if LAUREL_BOOT_DIAGNOSTIC
+  InstallReadCompatibility();
+#endif
 #if LAUREL_LINUX_BOOT
   BootLinuxProbe();
 #else

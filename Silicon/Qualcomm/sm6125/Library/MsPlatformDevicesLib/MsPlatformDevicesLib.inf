@@ -9,6 +9,7 @@
 [Sources]
   MsPlatformDevicesLib.c
   LinuxProbe.c
+  ReadCompatibility.c
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
