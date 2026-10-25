@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+[Defines]
+  INF_VERSION = 0x00010005
+  BASE_NAME = Sm6125InheritedUfsDxe
+  FILE_GUID = 5d6a6125-e809-4085-930c-6b66b0c35fb2
+  MODULE_TYPE = DXE_DRIVER
+  VERSION_STRING = 0.1
+  ENTRY_POINT = InheritedUfsEntry
+[Sources]
+  InheritedUfsDxe.c
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+[LibraryClasses]
+  DebugLib
+  IoLib
+  UefiDriverEntryPoint
+  NonDiscoverableDeviceRegistrationLib
+[Protocols]
+  gEfiCpuArchProtocolGuid
+[Depex]
+  gEfiCpuArchProtocolGuid

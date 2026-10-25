@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+#include "LaurelAcpi.h"
+EFI_ACPI_6_4_GENERIC_TIMER_DESCRIPTION_TABLE Gtdt = {
+  .Header = LAUREL_HEADER(EFI_ACPI_6_4_GENERIC_TIMER_DESCRIPTION_TABLE_SIGNATURE, EFI_ACPI_6_4_GENERIC_TIMER_DESCRIPTION_TABLE, EFI_ACPI_6_4_GENERIC_TIMER_DESCRIPTION_TABLE_REVISION),
+  .CntControlBasePhysicalAddress = MAX_UINT64,
+  .SecurePL1TimerGSIV = 17, .SecurePL1TimerFlags = 2,
+  .NonSecurePL1TimerGSIV = 18, .NonSecurePL1TimerFlags = 2,
+  .VirtualTimerGSIV = 19, .VirtualTimerFlags = 2,
+  .NonSecurePL2TimerGSIV = 16, .NonSecurePL2TimerFlags = 2,
+  .CntReadBasePhysicalAddress = MAX_UINT64
+};
+VOID *CONST ReferenceAcpiTable = &Gtdt;

@@ -19,6 +19,7 @@
   Silicon/Qualcomm/QcomPkg/QcomPkg.dec
 
 [LibraryClasses]
+  FrameBufferLayoutLib
   BaseLib
   ReportStatusCodeLib
   UefiLib

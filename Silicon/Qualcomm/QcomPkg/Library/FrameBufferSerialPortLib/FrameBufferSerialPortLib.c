@@ -4,6 +4,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/HobLib.h>
+#include <Library/FrameBufferLayoutLib.h>
 #include <Library/SerialPortLib.h>
 
 #include <Resources/FbColor.h>
@@ -13,16 +14,37 @@
 #include <Library/TimerLib.h>
 
 
+#ifdef FBCON_USE_SHARED_POSITION
+// The platform reserves cursor storage after the scanout. Use one cursor across
+// separately linked SEC/DXE copies of this library to avoid overprinted glyphs.
+#define m_Position (*(FBCON_POSITION *)(UINTN)(gFrameBufferBase + \
+  gWidth * gHeight * (gBpp / 8)))
+#else
 FBCON_POSITION m_Position;
+#endif
 FBCON_POSITION m_MaxPosition;
 FBCON_COLOR    m_Color;
 BOOLEAN        m_Initialized = FALSE;
 
+UINTN gFrameBufferBase = FixedPcdGet32(PcdMipiFrameBufferAddress);
+UINTN gVisibleWidth = FixedPcdGet32(PcdMipiFrameBufferWidth);
 UINTN gWidth = FixedPcdGet32(PcdMipiFrameBufferWidth);
 // Reserve half screen for output
 UINTN gHeight = FixedPcdGet32(PcdMipiFrameBufferHeight);
 UINTN gBpp    = FixedPcdGet32(PcdMipiFrameBufferPixelBpp);
 UINTN delay = FixedPcdGet32(PcdMipiFrameBufferDelay);
+
+STATIC VOID ConfigureFrameBuffer(VOID) {
+  PLATFORM_FRAME_BUFFER Layout;
+  GetPlatformFrameBuffer(&Layout);
+  if (Layout.Address != 0 && Layout.BitsPerPixel != 0 && Layout.Stride != 0) {
+    gFrameBufferBase = (UINTN)Layout.Address;
+    gVisibleWidth = Layout.Width;
+    gWidth = Layout.Stride / (Layout.BitsPerPixel / 8);
+    gHeight = Layout.Height;
+    gBpp = Layout.BitsPerPixel;
+  }
+}
 
 // Module-used internal routine
 void FbConPutCharWithFactor(char c, int type, unsigned scale_factor);
@@ -40,6 +62,8 @@ EFIAPI
 SerialPortInitialize(VOID)
 {
   UINTN InterruptState = 0;
+
+  ConfigureFrameBuffer();
 
   // Prevent dup initialization
   if (m_Initialized)
@@ -63,7 +87,7 @@ SerialPortInitialize(VOID)
 void ResetFb(void)
 {
   // Clear current screen.
-  char *Pixels  = (void *)FixedPcdGet32(PcdMipiFrameBufferAddress);
+  char *Pixels  = (void *)gFrameBufferBase;
   UINTN BgColor = FB_BGRA8888_BLACK;
 
   // Set to black color.
@@ -87,7 +111,7 @@ void FbConReset(void)
   m_Position.y = 0;
 
   // Calc max position.
-  m_MaxPosition.x = gWidth / (FONT_WIDTH + 1);
+  m_MaxPosition.x = gVisibleWidth / (FONT_WIDTH + 1);
   m_MaxPosition.y = (gHeight - 1) / FONT_HEIGHT;
 
   // Reset color.
@@ -128,7 +152,7 @@ paint:
   BOOLEAN intstate = ArmGetInterruptState();
   ArmDisableInterrupts();
 
-  Pixels = (void *)FixedPcdGet32(PcdMipiFrameBufferAddress);
+  Pixels = (void *)gFrameBufferBase;
   Pixels += m_Position.y * ((gBpp / 8) * FONT_HEIGHT * gWidth);
   Pixels += m_Position.x * scale_factor * ((gBpp / 8) * (FONT_WIDTH + 1));
 
@@ -157,7 +181,7 @@ newline:
     goto paint;
   }
   else {
-    Pixels = (void *)FixedPcdGet32(PcdMipiFrameBufferAddress);
+    Pixels = (void *)gFrameBufferBase;
     Pixels += m_Position.y * ((gBpp / 8) * FONT_HEIGHT * gWidth);
     ZeroMem(Pixels, ((gBpp / 8) * FONT_HEIGHT * gWidth) * scale_factor);
     FbConFlush();
@@ -267,7 +291,7 @@ void FbConDrawglyph(
 /* TODO: Take stride into account */
 void FbConScrollUp(void)
 {
-  unsigned short *dst   = (void *)FixedPcdGet32(PcdMipiFrameBufferAddress);
+  unsigned short *dst   = (void *)gFrameBufferBase;
   unsigned short *src   = dst + (gWidth * FONT_HEIGHT);
   unsigned        count = gWidth * (gHeight - FONT_HEIGHT);
 
@@ -293,7 +317,7 @@ void FbConFlush(void)
   bytes_per_bpp = (gBpp / 8);
 
   WriteBackInvalidateDataCacheRange(
-      (void *)FixedPcdGet32(PcdMipiFrameBufferAddress),
+      (void *)gFrameBufferBase,
       (total_x * total_y * bytes_per_bpp));
 }
 

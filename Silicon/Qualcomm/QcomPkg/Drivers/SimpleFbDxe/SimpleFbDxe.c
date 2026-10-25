@@ -5,6 +5,7 @@
 #include <Library/DebugLib.h>
 #include <Library/DxeServicesTableLib.h>
 #include <Library/FrameBufferBltLib.h>
+#include <Library/FrameBufferLayoutLib.h>
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PcdLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -164,9 +165,15 @@ SimpleFbDxeInitialize(
   DEBUG(
       (EFI_D_ERROR,
        "SimpleFbDxe: Retrieve MIPI FrameBuffer parameters from PCD\n"));
-  UINT32 MipiFrameBufferAddr   = FixedPcdGet32(PcdMipiFrameBufferAddress);
-  UINT32 MipiFrameBufferWidth  = FixedPcdGet32(PcdMipiFrameBufferWidth);
-  UINT32 MipiFrameBufferHeight = FixedPcdGet32(PcdMipiFrameBufferHeight);
+  PLATFORM_FRAME_BUFFER Layout;
+  GetPlatformFrameBuffer(&Layout);
+  UINT32 MipiFrameBufferAddr = (UINT32)Layout.Address;
+  UINT32 MipiFrameBufferWidth = Layout.Width;
+  UINT32 MipiFrameBufferHeight = Layout.Height;
+  if (Layout.BitsPerPixel != 32) {
+    DEBUG((DEBUG_ERROR, "SimpleFbDxe: inherited %u-bpp scanout needs a GOP conversion path\n", Layout.BitsPerPixel));
+    return EFI_UNSUPPORTED;
+  }
 
   /* Sanity check */
   if (MipiFrameBufferAddr == 0 || MipiFrameBufferWidth == 0 ||
@@ -209,11 +216,11 @@ SimpleFbDxeInitialize(
   mDisplay.Mode->Info->VerticalResolution   = MipiFrameBufferHeight;
 
   /* SimpleFB runs on a8r8g8b8 (VIDEO_BPP32) for DB410c */
-  UINT32               LineLength = MipiFrameBufferWidth * VNBYTES(VIDEO_BPP32);
+  UINT32               LineLength = Layout.Stride;
   UINT32               FrameBufferSize    = LineLength * MipiFrameBufferHeight;
   EFI_PHYSICAL_ADDRESS FrameBufferAddress = MipiFrameBufferAddr;
 
-  mDisplay.Mode->Info->PixelsPerScanLine = MipiFrameBufferWidth;
+  mDisplay.Mode->Info->PixelsPerScanLine = Layout.Stride / 4;
   mDisplay.Mode->Info->PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
   mDisplay.Mode->SizeOfInfo      = sizeof(EFI_GRAPHICS_OUTPUT_MODE_INFORMATION);
   mDisplay.Mode->FrameBufferBase = FrameBufferAddress;

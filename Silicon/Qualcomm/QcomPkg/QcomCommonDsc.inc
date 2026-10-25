@@ -144,6 +144,7 @@
 !include SimpleInit.inc
 
 [LibraryClasses.common]
+  FrameBufferLayoutLib|Silicon/Qualcomm/QcomPkg/Library/PcdFrameBufferLayoutLib/PcdFrameBufferLayoutLib.inf
   ArmLib|ArmPkg/Library/ArmLib/ArmBaseLib.inf
   ArmMmuLib|ArmPkg/Library/ArmMmuLib/ArmMmuBaseLib.inf
 !if $(USE_PHYSICAL_TIMER) == TRUE
@@ -258,7 +259,11 @@
 !if $(USE_UART) == 1
   SerialPortLib|Silicon/Qualcomm/QcomPkg/Library/QcomGeniSerialPortLib/QcomGeniSerialPortLib.inf
 !else
+!if $(SOC_PLATFORM) == SM6125
+  SerialPortLib|Silicon/Qualcomm/sm6125/Library/RamLogSerialPortLib/RamLogSerialPortLib.inf
+!else
   SerialPortLib|Silicon/Qualcomm/QcomPkg/Library/FrameBufferSerialPortLib/FrameBufferSerialPortLib.inf
+!endif
 !endif
 
 !if $(AB_SLOTS_SUPPORT) == TRUE
@@ -352,7 +357,11 @@
     !if $(USE_UART) == 1
       SerialPortLib|Silicon/Qualcomm/QcomPkg/Library/QcomGeniSerialPortLib/QcomGeniSerialPortLib.inf
     !else
+!if $(SOC_PLATFORM) == SM6125
+      SerialPortLib|Silicon/Qualcomm/sm6125/Library/RamLogSerialPortLib/RamLogSerialPortLib.inf
+!else
       SerialPortLib|Silicon/Qualcomm/QcomPkg/Library/FrameBufferSerialPortLib/FrameBufferSerialPortLib.inf
+!endif
     !endif
   }
 
@@ -380,7 +389,11 @@
     !if $(NO_EXCEPTION_DISPLAY) == TRUE
       SerialPortLib|Common/edk2/MdePkg/Library/BaseSerialPortLibNull/BaseSerialPortLibNull.inf
     !else
+!if $(SOC_PLATFORM) == SM6125
+      SerialPortLib|Silicon/Qualcomm/sm6125/Library/RamLogSerialPortLib/RamLogSerialPortLib.inf
+!else
       SerialPortLib|Silicon/Qualcomm/QcomPkg/Library/FrameBufferSerialPortLib/FrameBufferSerialPortLib.inf
+!endif
     !endif
     !endif
   }

@@ -1,0 +1,3 @@
+#!/bin/sh
+# EDK2's pinned PCCTS sources require pre-C23 function declarations.
+exec gcc-15 -std=gnu11 "$@"

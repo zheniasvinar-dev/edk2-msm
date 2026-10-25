@@ -1,0 +1,40 @@
+{
+  "scope": "attached 4GB Mi A3 only; no 6GB assumption",
+  "banks": [
+    [
+      "0x40000000",
+      "0x3DD00000"
+    ],
+    [
+      "0x80000000",
+      "0x40000000"
+    ],
+    [
+      "0xC0000000",
+      "0x80000000"
+    ]
+  ],
+  "sources": [
+    "live ABL FDT /memory/reg, recovered using root ADB",
+    "recovery /proc/iomem",
+    "upstream Linux sm6125.dtsi and sm6125-xiaomi-laurel-sprout.dts; downloaded snapshots in workspace sources/linux"
+  ],
+  "upper_reserved": [
+    [
+      "0xF3000000",
+      "0x00C00000",
+      "upstream sdsp + adsp"
+    ],
+    [
+      "0xFFB00000",
+      "0x00241000",
+      "union of upstream Mi A3 debug/lastlog/ramoops/cmdline including holes"
+    ],
+    [
+      "0x13FC00000",
+      "0x00400000",
+      "upstream qseecom_ta"
+    ]
+  ],
+  "policy": "Do not advertise lower unknown/reserved DDR. Dynamic size-only DT pools have no chosen physical allocation yet; no peripheral consuming them is enabled. Preserve all known upper fixed carve-outs."
+}

@@ -50,7 +50,9 @@ function _build(){
 	source "${_EDK2}/edksetup.sh"
 	[ -d "${WORKSPACE}" ]||mkdir "${WORKSPACE}"
 	set -x
-	make -C "${_EDK2}/BaseTools"||exit "$?"
+	make -C "${_EDK2}/BaseTools" \
+        BUILD_CC="${BUILD_CC:-gcc}" BUILD_CXX="${BUILD_CXX:-g++}" \
+        CC="${BUILD_CC:-gcc}" CXX="${BUILD_CXX:-g++}" || exit "$?"
 
 	SPLIT_DSDT=false
 	EXT=""
@@ -126,7 +128,7 @@ function _build(){
 	cp "${ROOTDIR}/tools/"{build_rule.txt,tools_def.txt} "${ROOTDIR}/Common/edk2/Conf/"
 	build \
 		-s \
-		-n 0 \
+		-n "${BUILD_JOBS:-4}" \
 		-a AARCH64 \
 		-t "${TOOLCHAIN}" \
 		-p "${ROOTDIR}/Platform/${VENDOR_NAME}/${SOC_PLATFORM_L}/${PLATFORM_NAME}.dsc" \
@@ -137,6 +139,7 @@ function _build(){
 		-D NO_EXCEPTION_DISPLAY="${NO_EXCEPTION_DISPLAY}" \
 		-D FD_BASE="${FD_BASE}" -D FD_SIZE="${FD_SIZE}" \
 		-D ENABLE_LINUX_UTILS="${ENABLE_LINUX_UTILS}" \
+        -D LAUREL_UFS_ENABLE="${LAUREL_UFS_ENABLE:-0}" \
 		||return "$?"
 	_call_hook platform_build_kernel||return "$?"
 	_call_hook platform_build_bootimg||return "$?"

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// CPU MPIDRs, PMU PPI and GIC ranges verified in the attached Mi A3 DT.
+#include "LaurelAcpi.h"
+#pragma pack(1)
+typedef struct {
+  EFI_ACPI_6_4_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER Header;
+  EFI_ACPI_6_4_GIC_STRUCTURE Cpu[8];
+  EFI_ACPI_6_4_GIC_DISTRIBUTOR_STRUCTURE Distributor;
+  EFI_ACPI_6_4_GICR_STRUCTURE Redistributor;
+} LAUREL_MADT;
+#pragma pack()
+#define CPU(UID, MPIDR_VALUE, CLASS) { \
+  .Type = EFI_ACPI_6_4_GIC, .Length = sizeof(EFI_ACPI_6_4_GIC_STRUCTURE), \
+  .CPUInterfaceNumber = UID, .AcpiProcessorUid = UID, .Flags = 1, \
+  .PerformanceInterruptGsiv = 22, .VGICMaintenanceInterrupt = 25, \
+  .MPIDR = MPIDR_VALUE, .ProcessorPowerEfficiencyClass = CLASS }
+LAUREL_MADT Madt = {
+  .Header = { .Header = LAUREL_HEADER(EFI_ACPI_6_4_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE, LAUREL_MADT, EFI_ACPI_6_4_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION) },
+  .Cpu = { CPU(0,0x000,0), CPU(1,0x001,0), CPU(2,0x002,0), CPU(3,0x003,0),
+           CPU(4,0x100,1), CPU(5,0x101,1), CPU(6,0x102,1), CPU(7,0x103,1) },
+  .Distributor = { .Type = EFI_ACPI_6_4_GICD, .Length = sizeof(EFI_ACPI_6_4_GIC_DISTRIBUTOR_STRUCTURE), .PhysicalBaseAddress = 0x0F200000, .GicVersion = 3 },
+  .Redistributor = { .Type = EFI_ACPI_6_4_GICR, .Length = sizeof(EFI_ACPI_6_4_GICR_STRUCTURE), .DiscoveryRangeBaseAddress = 0x0F300000, .DiscoveryRangeLength = 0x100000 }
+};
+VOID *CONST ReferenceAcpiTable = &Madt;

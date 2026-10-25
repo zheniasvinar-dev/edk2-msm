@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+[Defines]
+  INF_VERSION = 0x00010005
+  BASE_NAME = PcdFrameBufferLayoutLib
+  FILE_GUID = d36b6125-34bd-44a5-9f68-578d438b4095
+  MODULE_TYPE = BASE
+  LIBRARY_CLASS = FrameBufferLayoutLib
+[Sources]
+  PcdFrameBufferLayoutLib.c
+[Packages]
+  MdePkg/MdePkg.dec
+  Silicon/Qualcomm/QcomPkg/QcomPkg.dec
+[LibraryClasses]
+  PcdLib
+[FixedPcd]
+  gQcomTokenSpaceGuid.PcdMipiFrameBufferAddress
+  gQcomTokenSpaceGuid.PcdMipiFrameBufferWidth
+  gQcomTokenSpaceGuid.PcdMipiFrameBufferHeight
+  gQcomTokenSpaceGuid.PcdMipiFrameBufferPixelBpp
