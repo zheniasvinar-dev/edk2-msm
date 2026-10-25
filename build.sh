@@ -140,6 +140,8 @@ function _build(){
 		-D FD_BASE="${FD_BASE}" -D FD_SIZE="${FD_SIZE}" \
 		-D ENABLE_LINUX_UTILS="${ENABLE_LINUX_UTILS}" \
         -D LAUREL_UFS_ENABLE="${LAUREL_UFS_ENABLE:-0}" \
+        -D LAUREL_BOOT_DIAGNOSTIC="${LAUREL_BOOT_DIAGNOSTIC:-0}" \
+        -D LAUREL_LINUX_BOOT="${LAUREL_LINUX_BOOT:-0}" \
 		||return "$?"
 	_call_hook platform_build_kernel||return "$?"
 	_call_hook platform_build_bootimg||return "$?"

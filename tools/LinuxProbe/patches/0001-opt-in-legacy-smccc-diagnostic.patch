@@ -1,0 +1,33 @@
+--- a/drivers/firmware/smccc/smccc.c
++++ b/drivers/firmware/smccc/smccc.c
+@@ -12,6 +12,16 @@
+ #include <linux/platform_device.h>
+ #include <asm/archrandom.h>
+ 
++/* Opt-in diagnostic for legacy firmware that clobbers x4-x17 on SMC. */
++static bool __initdata smccc_force_legacy;
++static int __init force_legacy_smccc(char *unused)
++{
++	(void)unused;
++	smccc_force_legacy = true;
++	return 0;
++}
++early_param("arm_smccc.force_legacy", force_legacy_smccc);
++
+ static u32 smccc_version = ARM_SMCCC_VERSION_1_0;
+ static enum arm_smccc_conduit smccc_conduit = SMCCC_CONDUIT_NONE;
+ 
+@@ -23,6 +33,13 @@
+ {
+ 	struct arm_smccc_res res;
+ 
++	if (smccc_force_legacy) {
++		smccc_version = ARM_SMCCC_VERSION_1_0;
++		smccc_conduit = conduit;
++		pr_warn("Laurel diagnostic: forcing legacy SMCCC 1.0; TRNG/SoC-ID probes disabled\n");
++		return;
++	}
++
+ 	smccc_version = version;
+ 	smccc_conduit = conduit;
+ 

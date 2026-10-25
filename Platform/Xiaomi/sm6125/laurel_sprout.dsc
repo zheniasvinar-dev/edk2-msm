@@ -17,7 +17,7 @@
 !include Platform/Qualcomm/sm6125/sm6125.dsc
 
 [BuildOptions.common]
-  GCC:*_*_AARCH64_CC_FLAGS =  
+  GCC:*_*_AARCH64_CC_FLAGS = -DLAUREL_BOOT_DIAGNOSTIC=$(LAUREL_BOOT_DIAGNOSTIC) -DLAUREL_LINUX_BOOT=$(LAUREL_LINUX_BOOT)
 
 [PcdsFixedAtBuild.common]
 !if $(TARGET) == DEBUG

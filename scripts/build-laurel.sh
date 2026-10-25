@@ -4,21 +4,32 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 work=${LAUREL_WORKSPACE:-$(dirname -- "$repo")}
 mode=DEBUG
 ufs=0
+diagnostic=0
+linux_probe=0
 extra=()
 for arg in "$@"; do
   case "$arg" in
     --release) mode=RELEASE ;;
     --ufs-experiment) ufs=1 ;;
+    --boot-diagnostic) diagnostic=1 ;;
+    --linux-probe) linux_probe=1; ufs=1 ;;
     --incremental) extra+=(--skip-rootfs-gen) ;;
-    *) echo "Usage: $0 [--release] [--incremental] [--ufs-experiment]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--release] [--incremental] [--ufs-experiment] [--boot-diagnostic | --linux-probe]" >&2; exit 2 ;;
   esac
 done
+if [ "$diagnostic" -eq 1 ] && [ "$linux_probe" -eq 1 ]; then
+  echo "The intentional handoff stop and Linux boot are separate test modes." >&2; exit 2
+fi
 "$repo/scripts/check-deps.sh"
 python3 "$repo/scripts/validate-memory-map.py"
 out="$work/artifacts"
 if [ "$ufs" -eq 1 ]; then out="$out/ufs-experiment"; fi
+if [ "$diagnostic" -eq 1 ]; then out="$work/artifacts/boot-diagnostic"; fi
+if [ "$linux_probe" -eq 1 ]; then out="$work/artifacts/linux-probe"; fi
 mkdir -p "$out" "$work/logs"
 export LAUREL_UFS_ENABLE="$ufs"
+export LAUREL_BOOT_DIAGNOSTIC="$diagnostic"
+export LAUREL_LINUX_BOOT="$linux_probe"
 export BUILD_CC="$repo/scripts/host-cc"
 export BUILD_CXX=${HOST_CXX_COMPILER:-g++-15}
 export CLANG38_BIN=${CLANG38_BIN:-/usr/lib/llvm-21/bin/}

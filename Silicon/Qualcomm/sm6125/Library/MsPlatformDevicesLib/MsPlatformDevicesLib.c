@@ -2,6 +2,7 @@
 // Read-only boot diagnostics. No partition writes or SoC clock changes.
 #include <Uefi.h>
 #include <Guid/Acpi.h>
+#include <Guid/EventGroup.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/LoadedImage.h>
 #include <Protocol/SimpleFileSystem.h>
@@ -14,10 +15,67 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiRuntimeServicesTableLib.h>
 #include <Library/UefiLib.h>
+#include <Library/FrameBufferLayoutLib.h>
+#include <Library/SerialPortLib.h>
+
+STATIC VOID Report(CHAR16 *Name, BOOLEAN Pass);
+#if LAUREL_LINUX_BOOT
+VOID BootLinuxProbe(VOID);
+#endif
+
+#if LAUREL_BOOT_DIAGNOSTIC
+STATIC EFI_EVENT mHandoffEvent;
+
+STATIC VOID EFIAPI HandoffProbe(EFI_EVENT Event, VOID *Context) {
+  PLATFORM_FRAME_BUFFER Layout;
+  (VOID)Event; (VOID)Context;
+  // No allocations or Boot Services in the exit notification. This diagnostic
+  // deliberately never returns, so it proves only that ExitBootServices was
+  // requested, not that it completed or the Windows kernel executed.
+  if (!RETURN_ERROR(GetPlatformFrameBuffer(&Layout))) {
+    ZeroMem((VOID *)(UINTN)Layout.Address, (UINTN)Layout.Stride * Layout.Height);
+    ZeroMem((VOID *)(UINTN)(Layout.Address + (UINT64)Layout.Stride * Layout.Height), 2 * sizeof(INTN));
+  }
+  SerialPortInitialize();
+  DEBUG((DEBUG_ERROR, "[LAUREL] EXIT_BOOT_SERVICES REACHED\n"));
+  DEBUG((DEBUG_ERROR, "[LAUREL] Intentional diagnostic stop. Kernel execution NOT confirmed.\n"));
+  CpuDeadLoop();
+}
+
+STATIC VOID CheckWimRead(EFI_FILE_PROTOCOL *Root) {
+  EFI_FILE_PROTOCOL *File;
+  EFI_STATUS Status;
+  EFI_PHYSICAL_ADDRESS Buffer = 0;
+  UINTN Size;
+  UINT64 Expected = 0, Total = 0;
+  BOOLEAN Signature = FALSE;
+  Status = Root->Open(Root, &File, L"\\sources\\boot.wim", EFI_FILE_MODE_READ, 0);
+  if (EFI_ERROR(Status)) return;
+  Status = File->SetPosition(File, MAX_UINT64);
+  if (!EFI_ERROR(Status)) Status = File->GetPosition(File, &Expected);
+  if (!EFI_ERROR(Status)) Status = File->SetPosition(File, 0);
+  if (!EFI_ERROR(Status)) Status = gBS->AllocatePages(AllocateAnyPages, EfiBootServicesData,
+      EFI_SIZE_TO_PAGES(SIZE_1MB), &Buffer);
+  DEBUG((DEBUG_ERROR, "[LAUREL] WIM bytes=%lu buffer=%lx status=%r\n", Expected, Buffer, Status));
+  if (!EFI_ERROR(Status)) {
+    do {
+      Size = SIZE_1MB;
+      Status = File->Read(File, &Size, (VOID *)(UINTN)Buffer);
+      if (EFI_ERROR(Status)) break;
+      if (Total == 0 && Size >= 8) Signature = CompareMem((VOID *)(UINTN)Buffer, "MSWIM\0\0\0", 8) == 0;
+      Total += Size;
+      if (Size != 0 && Total % SIZE_64MB == 0) DEBUG((DEBUG_ERROR, "[LAUREL] WIM read %lu MiB\n", Total / SIZE_1MB));
+    } while (Size != 0 && Total <= Expected);
+    gBS->FreePages(Buffer, EFI_SIZE_TO_PAGES(SIZE_1MB));
+  }
+  DEBUG((DEBUG_ERROR, "[LAUREL] WIM read bytes=%lu status=%r\n", Total, Status));
+  Report(L"Whole WIM read (no integrity hash)", !EFI_ERROR(Status) && Signature && Expected != 0 && Total == Expected);
+  File->Close(File);
+}
+#endif
 
 STATIC VOID Report(CHAR16 *Name, BOOLEAN Pass) {
   DEBUG((DEBUG_ERROR, "[LAUREL] %s: %a\n", Name, Pass ? "PASS" : "UNAVAILABLE/FAIL"));
-  Print(L"[LAUREL] %s: %s\r\n", Name, Pass ? L"PASS" : L"UNAVAILABLE/FAIL");
 }
 STATIC VOID CheckMemoryMap(VOID) {
   EFI_STATUS Status; EFI_MEMORY_DESCRIPTOR *Map;
@@ -29,7 +87,19 @@ STATIC VOID CheckMemoryMap(VOID) {
   if (Map == NULL) { Report(L"GetMemoryMap", FALSE); return; }
   Status = gBS->GetMemoryMap(&Size, Map, &Key, &DescriptorSize, &Version);
   Report(L"GetMemoryMap", !EFI_ERROR(Status));
-  if (!EFI_ERROR(Status)) Print(L"  %u descriptors; revision %u\r\n", Size / DescriptorSize, Version);
+  if (!EFI_ERROR(Status)) {
+    UINTN Offset; UINT64 FreeBytes = 0, Largest = 0;
+    for (Offset = 0; Offset < Size; Offset += DescriptorSize) {
+      EFI_MEMORY_DESCRIPTOR *Entry = (VOID *)((UINT8 *)Map + Offset);
+      if (Entry->Type == EfiConventionalMemory) {
+        UINT64 Bytes = EFI_PAGES_TO_SIZE(Entry->NumberOfPages);
+        FreeBytes += Bytes;
+        if (Bytes > Largest) Largest = Bytes;
+      }
+    }
+    DEBUG((DEBUG_ERROR, "  %u descriptors; revision %u\n", Size / DescriptorSize, Version));
+    DEBUG((DEBUG_ERROR, "[LAUREL] Free RAM=%lu MiB largest=%lu MiB\n", FreeBytes / SIZE_1MB, Largest / SIZE_1MB));
+  }
   FreePool(Map);
 }
 STATIC VOID CheckVariables(VOID) {
@@ -56,6 +126,7 @@ STATIC VOID CheckTimer(VOID) {
   Report(L"Timer event", Status == EFI_SUCCESS);
   gBS->CloseEvent(Event);
 }
+#if !LAUREL_LINUX_BOOT
 STATIC VOID CheckWindowsFiles(VOID) {
   EFI_HANDLE *Handles = NULL; UINTN Count = 0, I;
   EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;
@@ -77,17 +148,31 @@ STATIC VOID CheckWindowsFiles(VOID) {
         }
         File->Close(File);
       }
+#if LAUREL_BOOT_DIAGNOSTIC
+      CheckWimRead(Root);
+#endif
       Root->Close(Root);
     }
     FreePool(Handles);
   }
   Report(L"Read ARM64 Windows Boot Manager via EFI filesystem", Found);
 }
+#endif
 VOID EFIAPI PlatformSetup(VOID) {
   EFI_STATUS Status; VOID *Protocol; UINTN I, Count = 0; EFI_HANDLE *Handles = NULL;
   EFI_TABLE_HEADER *Header; UINT32 Expected, Actual = 0; BOOLEAN Acpi = FALSE;
+#if LAUREL_LINUX_BOOT || LAUREL_BOOT_DIAGNOSTIC
+  {
+    PLATFORM_FRAME_BUFFER Layout;
+    if (!RETURN_ERROR(GetPlatformFrameBuffer(&Layout))) {
+      ZeroMem((VOID *)(UINTN)Layout.Address, (UINTN)Layout.Stride * Layout.Height);
+      ZeroMem((VOID *)(UINTN)(Layout.Address + (UINT64)Layout.Stride * Layout.Height), 2 * sizeof(INTN));
+      SerialPortInitialize();
+    }
+  }
+#endif
   DEBUG((DEBUG_ERROR, "[LAUREL] DXE/BDS READY\n"));
-  Print(L"\r\nMi A3 Renegade hardware diagnostics\r\n");
+  DEBUG((DEBUG_ERROR, "\nMi A3 Renegade hardware diagnostics\n"));
   Header = AllocateCopyPool(gST->Hdr.HeaderSize, gST);
   if (Header != NULL) {
     Expected = Header->CRC32; Header->CRC32 = 0;
@@ -105,9 +190,20 @@ VOID EFIAPI PlatformSetup(VOID) {
   }
   Report(L"ACPI RSDP publication", Acpi);
   Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Handles);
-  Print(L"Block I/O handles: %u (including logical partitions)\r\n", EFI_ERROR(Status) ? 0 : Count);
+  DEBUG((DEBUG_ERROR, "Block I/O handles: %u (including logical partitions)\n", EFI_ERROR(Status) ? 0 : Count));
   if (!EFI_ERROR(Status)) FreePool(Handles);
+#if LAUREL_LINUX_BOOT
+  BootLinuxProbe();
+#else
   CheckWindowsFiles();
-  Print(L"ExitBootServices and Windows execution require separate tests.\r\n");
+#endif
+#if LAUREL_BOOT_DIAGNOSTIC
+  Status = gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY, HandoffProbe, NULL,
+    &gEfiEventExitBootServicesGuid, &mHandoffEvent);
+  Report(L"ExitBootServices stop probe armed", !EFI_ERROR(Status));
+  DEBUG((DEBUG_ERROR, "[LAUREL] Diagnostic pause: 10 seconds before Windows boot.\n"));
+  gBS->Stall(10000000);
+#endif
+  DEBUG((DEBUG_ERROR, "ExitBootServices and Windows execution require separate tests.\n"));
   gBS->Stall(3000000);
 }
