@@ -55,19 +55,21 @@ STATIC VOID CheckWimRead(EFI_FILE_PROTOCOL *Root) {
   Status = File->SetPosition(File, MAX_UINT64);
   if (!EFI_ERROR(Status)) Status = File->GetPosition(File, &Expected);
   if (!EFI_ERROR(Status)) Status = File->SetPosition(File, 0);
-  if (!EFI_ERROR(Status)) Status = gBS->AllocatePages(AllocateAnyPages, EfiBootServicesData,
-      EFI_SIZE_TO_PAGES(SIZE_1MB), &Buffer);
+  Buffer = MAX_UINT32;
+  if (!EFI_ERROR(Status)) Status = gBS->AllocatePages(AllocateMaxAddress, EfiBootServicesData,
+      EFI_SIZE_TO_PAGES(SIZE_64KB), &Buffer);
   DEBUG((DEBUG_ERROR, "[LAUREL] WIM bytes=%lu buffer=%lx status=%r\n", Expected, Buffer, Status));
   if (!EFI_ERROR(Status)) {
     do {
-      Size = SIZE_1MB;
+      Size = SIZE_64KB;
       Status = File->Read(File, &Size, (VOID *)(UINTN)Buffer);
       if (EFI_ERROR(Status)) break;
       if (Total == 0 && Size >= 8) Signature = CompareMem((VOID *)(UINTN)Buffer, "MSWIM\0\0\0", 8) == 0;
       Total += Size;
-      if (Size != 0 && Total % SIZE_64MB == 0) DEBUG((DEBUG_ERROR, "[LAUREL] WIM read %lu MiB\n", Total / SIZE_1MB));
+      if (Size != 0 && (Total == SIZE_64KB || Total % SIZE_4MB == 0))
+        DEBUG((DEBUG_ERROR, "[LAUREL] WIM read %lu / %lu bytes\n", Total, Expected));
     } while (Size != 0 && Total <= Expected);
-    gBS->FreePages(Buffer, EFI_SIZE_TO_PAGES(SIZE_1MB));
+    gBS->FreePages(Buffer, EFI_SIZE_TO_PAGES(SIZE_64KB));
   }
   DEBUG((DEBUG_ERROR, "[LAUREL] WIM read bytes=%lu status=%r\n", Total, Status));
   Report(L"Whole WIM read (no integrity hash)", !EFI_ERROR(Status) && Signature && Expected != 0 && Total == Expected);

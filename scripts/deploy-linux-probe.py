@@ -40,7 +40,7 @@ def deploy(args):
         require(available * unit > required + 16 * 1024 * 1024, 'Insufficient free ESP space')
         adb(args.serial, 'shell', 'mkdir -p ' + dest)
         for name in ('linux.efi', 'initrd.cpio.gz'):
-            adb(args.serial, 'push', str(args.payload / name), dest + '/' + name)
+            adb(args.serial, 'push', '-Z', str(args.payload / name), dest + '/' + name)
             digest = adb(args.serial, 'shell', 'sha256sum ' + dest + '/' + name).split()[0]
             require(digest == metadata['files'][name], 'Device file readback failed: ' + name)
             copied[name] = digest
