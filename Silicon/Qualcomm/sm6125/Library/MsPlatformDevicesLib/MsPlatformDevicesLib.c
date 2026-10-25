@@ -26,10 +26,14 @@ VOID BootLinuxProbe(VOID);
 #if LAUREL_BOOT_DIAGNOSTIC
 VOID InstallReadCompatibility(VOID);
 STATIC EFI_EVENT mHandoffEvent;
+#if LAUREL_BOOT_DIAGNOSTIC == 2
+STATIC PLATFORM_FRAME_BUFFER mHandoffLayout;
+#endif
 
 STATIC VOID EFIAPI HandoffProbe(EFI_EVENT Event, VOID *Context) {
-  PLATFORM_FRAME_BUFFER Layout;
   (VOID)Event; (VOID)Context;
+#if LAUREL_BOOT_DIAGNOSTIC == 1
+  PLATFORM_FRAME_BUFFER Layout;
   // No allocations or Boot Services in the exit notification. This diagnostic
   // deliberately never returns, so it proves only that ExitBootServices was
   // requested, not that it completed or the Windows kernel executed.
@@ -41,8 +45,23 @@ STATIC VOID EFIAPI HandoffProbe(EFI_EVENT Event, VOID *Context) {
   DEBUG((DEBUG_ERROR, "[LAUREL] EXIT_BOOT_SERVICES REACHED\n"));
   DEBUG((DEBUG_ERROR, "[LAUREL] Intentional diagnostic stop. Kernel execution NOT confirmed.\n"));
   CpuDeadLoop();
+#else
+  // Continuing trace: use only the scanout captured before launching Windows.
+  // No logging, allocation, MMIO discovery or delays at the handoff boundary.
+  // A visible green strip confirms notification only, not kernel execution.
+  UINTN X, Y;
+  if (mHandoffLayout.BitsPerPixel == 32 && mHandoffLayout.Height >= 16 &&
+      mHandoffLayout.Stride / 4 >= mHandoffLayout.Width) {
+    for (Y = mHandoffLayout.Height - 16; Y < mHandoffLayout.Height; Y++) {
+      volatile UINT32 *Row = (volatile UINT32 *)(UINTN)(mHandoffLayout.Address + (UINT64)Y * mHandoffLayout.Stride);
+      for (X = 0; X < mHandoffLayout.Width; X++) Row[X] = 0x0000FF00;
+    }
+    MemoryFence();
+  }
+#endif
 }
 
+#if LAUREL_BOOT_DIAGNOSTIC == 1
 STATIC VOID CheckWimRead(EFI_FILE_PROTOCOL *Root) {
   EFI_FILE_PROTOCOL *File;
   EFI_STATUS Status;
@@ -75,6 +94,7 @@ STATIC VOID CheckWimRead(EFI_FILE_PROTOCOL *Root) {
   Report(L"Whole WIM read (no integrity hash)", !EFI_ERROR(Status) && Signature && Expected != 0 && Total == Expected);
   File->Close(File);
 }
+#endif
 #endif
 
 STATIC VOID Report(CHAR16 *Name, BOOLEAN Pass) {
@@ -151,7 +171,7 @@ STATIC VOID CheckWindowsFiles(VOID) {
         }
         File->Close(File);
       }
-#if LAUREL_BOOT_DIAGNOSTIC
+#if LAUREL_BOOT_DIAGNOSTIC == 1
       CheckWimRead(Root);
 #endif
       Root->Close(Root);
@@ -204,11 +224,20 @@ VOID EFIAPI PlatformSetup(VOID) {
   CheckWindowsFiles();
 #endif
 #if LAUREL_BOOT_DIAGNOSTIC
+#if LAUREL_BOOT_DIAGNOSTIC == 2
+  Status = GetPlatformFrameBuffer(&mHandoffLayout);
+  Report(L"Handoff scanout capture", !EFI_ERROR(Status));
+#endif
   Status = gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY, HandoffProbe, NULL,
     &gEfiEventExitBootServicesGuid, &mHandoffEvent);
+#if LAUREL_BOOT_DIAGNOSTIC == 1
   Report(L"ExitBootServices stop probe armed", !EFI_ERROR(Status));
   DEBUG((DEBUG_ERROR, "[LAUREL] Diagnostic pause: 10 seconds before Windows boot.\n"));
   gBS->Stall(10000000);
+#else
+  Report(L"ExitBootServices continuing trace armed", !EFI_ERROR(Status));
+  DEBUG((DEBUG_ERROR, "[LAUREL] Green strip = handoff notification; no intentional stop.\n"));
+#endif
 #endif
   DEBUG((DEBUG_ERROR, "ExitBootServices and Windows execution require separate tests.\n"));
   gBS->Stall(3000000);

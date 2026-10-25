@@ -12,19 +12,21 @@ for arg in "$@"; do
     --release) mode=RELEASE ;;
     --ufs-experiment) ufs=1 ;;
     --boot-diagnostic) diagnostic=1 ;;
+    --boot-trace) diagnostic=2; ufs=1 ;;
     --linux-probe) linux_probe=1; ufs=1 ;;
     --incremental) extra+=(--skip-rootfs-gen) ;;
-    *) echo "Usage: $0 [--release] [--incremental] [--ufs-experiment] [--boot-diagnostic | --linux-probe]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--release] [--incremental] [--ufs-experiment] [--boot-diagnostic | --boot-trace | --linux-probe]" >&2; exit 2 ;;
   esac
 done
-if [ "$diagnostic" -eq 1 ] && [ "$linux_probe" -eq 1 ]; then
-  echo "The intentional handoff stop and Linux boot are separate test modes." >&2; exit 2
+if [ "$diagnostic" -ne 0 ] && [ "$linux_probe" -eq 1 ]; then
+  echo "Windows handoff diagnostics and Linux boot are separate test modes." >&2; exit 2
 fi
 "$repo/scripts/check-deps.sh"
 python3 "$repo/scripts/validate-memory-map.py"
 out="$work/artifacts"
 if [ "$ufs" -eq 1 ]; then out="$out/ufs-experiment"; fi
 if [ "$diagnostic" -eq 1 ]; then out="$work/artifacts/boot-diagnostic"; fi
+if [ "$diagnostic" -eq 2 ]; then out="$work/artifacts/boot-trace"; fi
 if [ "$linux_probe" -eq 1 ]; then out="$work/artifacts/linux-probe"; fi
 mkdir -p "$out" "$work/logs"
 export LAUREL_UFS_ENABLE="$ufs"
