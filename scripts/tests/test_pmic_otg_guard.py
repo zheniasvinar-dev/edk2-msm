@@ -25,6 +25,9 @@ class PmicOtgTests(unittest.TestCase):
     def test_disable(self):
         self.assertIn("HARNESS PASS", run_harness(self.executable, "disable"))
 
+    def test_drp_guards_and_bit_preservation(self):
+        self.assertIn("HARNESS PASS", run_harness(self.executable, "drp"))
+
 
 if __name__ == "__main__":
     unittest.main()

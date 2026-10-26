@@ -22,6 +22,9 @@ class UsbHostTests(unittest.TestCase):
     def test_typec(self):
         self.assertIn("HARNESS PASS", run_harness(self.executable, "typec"))
 
+    def test_drp_transition_and_restore(self):
+        self.assertIn("HARNESS PASS", run_harness(self.executable, "drp"))
+
     def test_failures(self):
         self.assertIn("HARNESS PASS", run_harness(self.executable, "failures"))
 

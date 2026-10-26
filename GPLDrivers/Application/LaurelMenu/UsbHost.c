@@ -27,6 +27,7 @@
 STATIC LAUREL_PMIC_PROTOCOL *mUsbPmic;
 STATIC UINT32 mSavedGctl, mSavedPhycfg, mSavedDctl;
 STATIC BOOLEAN mUsbChanged, mOtgWasOn;
+STATIC BOOLEAN mTypecChanged;
 
 STATIC VOID PublishUsbState(UINT32 Value) {
   MmioWrite32(LAUREL_USB_STATE_ADDRESS, Value);
@@ -50,6 +51,11 @@ EFI_STATUS LaurelUsbHostCleanup(VOID) {
       Print(L"[USB] OTG disable unconfirmed: %r; cleanup retry required.\n", Status);
     } else mUsbChanged = FALSE;
   }
+  if (!EFI_ERROR(Status) && mTypecChanged) {
+    Status = mUsbPmic->SetDrp(FALSE);
+    if (!EFI_ERROR(Status)) mTypecChanged = FALSE;
+    else Print(L"[USB] Original Type-C role restore unconfirmed: %r\n", Status);
+  }
   return Status;
 }
 
@@ -61,7 +67,7 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   UINTN I;
   // Preserve the original snapshot if a caller retries without cleanup.
   // Clearing the mailbox or snapshot here would lose rollback ownership.
-  if (mUsbChanged) return EFI_ALREADY_STARTED;
+  if (mUsbChanged || mTypecChanged) return EFI_ALREADY_STARTED;
   PublishUsbState(0);
   Status = gBS->LocateProtocol(&gLaurelPmicProtocolGuid, NULL, (VOID **)&mUsbPmic);
   if (EFI_ERROR(Status)) return Status;
@@ -71,6 +77,31 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, 0x1140, &Otg);
   if (EFI_ERROR(Status)) return Status;
   Print(L"[USB] PMI632 TypeC=%02x rolecfg=%02x source=%02x OTG=%02x\n", Typec, Mode, Source, Otg);
+  if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source) &&
+      (Mode & 0x1F) == 2 && (Typec & 1) == 0 && (Otg & 1) == 0) {
+    UINT8 UsbIn, Config;
+    Status = mUsbPmic->Read(2, 0x1310, &UsbIn);
+    if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, 0x1153, &Config);
+    if (EFI_ERROR(Status)) return Status;
+    Print(L"[USB] Sink-only handoff: USBIN=%02x OTGCFG=%02x\n", UsbIn, Config);
+    mTypecChanged = TRUE; // Retain ownership even if a write reply is lost.
+    Status = mUsbPmic->SetDrp(TRUE);
+    Print(L"[USB] DRP negotiation request: %r\n", Status);
+    if (EFI_ERROR(Status)) goto Failed;
+    for (I = 0; I < 40; I++) {
+      MicroSecondDelay(100000);
+      Status = mUsbPmic->Read(2, LAUREL_TYPEC_MISC_REG, &Typec);
+      if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, LAUREL_TYPEC_MODE_REG, &Mode);
+      if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, LAUREL_TYPEC_SOURCE_REG, &Source);
+      if (EFI_ERROR(Status)) goto Failed;
+      if (LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source)) break;
+    }
+    Print(L"[USB] After DRP: TypeC=%02x rolecfg=%02x source=%02x\n", Typec, Mode, Source);
+    if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source)) {
+      Print(L"[USB] Source/fault checks not ready; no VBUS enable requested.\n");
+      Status = EFI_NOT_READY; goto Failed;
+    }
+  }
   // CC attached + debounce done + local DFP/source mode. A PC/charger attached
   // as a source must be rejected before any host/PMIC configuration write.
   if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source)) {
@@ -91,7 +122,7 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
       (CfgAxi & 0x80000001U) != 1 || (PhyAhb & 0x80000001U) != 1 ||
       (Gdsc & 0x80000001U) != 0x80000000U) {
     Print(L"[USB] Inherited clocks are not ready; cold init still required.\n");
-    return EFI_NOT_READY;
+    Status = EFI_NOT_READY; goto Failed;
   }
   Id = MmioRead32(USB_ID);
   Phy = MmioRead32(QUSB_POWER);
@@ -99,10 +130,10 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   Dctl = MmioRead32(USB_DCTL);
   Print(L"[USB] DWC3=%08x QUSB power=%08x GCTL=%08x\n", Id, Phy, Gctl);
   if ((Id & 0xFFFF0000U) != 0x55330000U || (Phy & 1) != 0 || (Gctl & (1U << 11)) != 0)
-    return EFI_NOT_READY;
+    { Status = EFI_NOT_READY; goto Failed; }
   mSavedGctl = Gctl;
   mSavedPhycfg = MmioRead32(USB_PHYCFG);
-  if ((mSavedPhycfg & (1U << 31)) != 0) return EFI_NOT_READY;
+  if ((mSavedPhycfg & (1U << 31)) != 0) { Status = EFI_NOT_READY; goto Failed; }
   mSavedDctl = Dctl;
   mOtgWasOn = (Otg & 1) != 0;
   mUsbChanged = TRUE;

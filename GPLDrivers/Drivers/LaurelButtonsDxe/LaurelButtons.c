@@ -209,7 +209,61 @@ Done:
   gBS->RestoreTPL(Old);
   return Status;
 }
-STATIC LAUREL_PMIC_PROTOCOL mPmic = {PmicRead, SetOtg};
+STATIC EFI_STATUS EFIAPI SetDrp(BOOLEAN Enable) {
+  UINT8 Otg, Config, UsbIn, Misc, Mode, Check, Desired;
+  UINT16 Apid;
+  UINTN Channel, I;
+  UINT32 Transaction;
+  EFI_TPL Old;
+  EFI_STATUS Status;
+  if (mStopped) return EFI_UNSUPPORTED;
+  // Same PMI632 registers/masks used by Mi A3's smblib_set_prop_typec_power_role.
+  // Negotiation may clear a floating-cable water indication; SetOtg still
+  // requires that indication to clear before any software VBUS enable.
+  Status = PmicRead(2, 0x1140, &Otg);
+  if (!EFI_ERROR(Status)) Status = PmicRead(2, 0x1153, &Config);
+  if (!EFI_ERROR(Status)) Status = PmicRead(2, 0x1310, &UsbIn);
+  if (!EFI_ERROR(Status)) Status = PmicRead(2, LAUREL_TYPEC_MISC_REG, &Misc);
+  if (!EFI_ERROR(Status)) Status = PmicRead(2, LAUREL_TYPEC_MODE_REG, &Mode);
+  if (EFI_ERROR(Status)) return Status;
+  Desired = Enable ? 0 : 2;
+  if ((Mode & 0x1F) == Desired) return EFI_SUCCESS;
+  if ((Otg & 1) != 0 || (Config & 2) != 0) return EFI_ACCESS_DENIED;
+  if (Enable && ((Mode & 0x1F) != 2 || (UsbIn & 0x18) != 0 ||
+      (Misc & 0x11) != 0)) return EFI_ACCESS_DENIED;
+  if (!Enable && (Mode & 0x1F) != 0) return EFI_ACCESS_DENIED;
+  Old = gBS->RaiseTPL(TPL_NOTIFY);
+  Status = FindApid(0x215, &Apid);
+  if (EFI_ERROR(Status)) goto DrpDone;
+  if ((MmioRead32(SPMI_CONFIG + 0x700 + 4 * Apid) & 7) != 0) {
+    Status = EFI_ACCESS_DENIED; goto DrpDone;
+  }
+  Status = ReadByte(Apid, LAUREL_TYPEC_MODE_REG, &Mode);
+  if (EFI_ERROR(Status)) goto DrpDone;
+  // Refuse a role change by another participant since the guarded snapshot.
+  if ((Mode & 0x1F) != (Enable ? 2 : 0)) {
+    Status = EFI_ACCESS_DENIED; goto DrpDone;
+  }
+  Channel = 0x01E00000U + 0x10000U * Apid;
+  MmioWrite32(Channel + 0x10, (Mode & ~0x1FU) | Desired);
+  MmioWrite32(Channel, 0x44U << 4);
+  Status = EFI_TIMEOUT;
+  for (I = 0; I < 1000; I++) {
+    Transaction = MmioRead32(Channel + 8);
+    if (Transaction & 1) {
+      Status = (Transaction & 0xE) ? EFI_DEVICE_ERROR : EFI_SUCCESS; break;
+    }
+    MicroSecondDelay(1);
+  }
+  if (!EFI_ERROR(Status)) {
+    Status = ReadByte(Apid, LAUREL_TYPEC_MODE_REG, &Check);
+    if (!EFI_ERROR(Status) && (Check & 0x1F) != Desired) Status = EFI_DEVICE_ERROR;
+  }
+DrpDone:
+  gBS->RestoreTPL(Old);
+  return Status;
+}
+STATIC LAUREL_PMIC_PROTOCOL mPmic = {PmicRead, SetOtg, SetDrp};
 #endif
 STATIC struct {
   VENDOR_DEVICE_PATH Vendor;

@@ -12,7 +12,9 @@
 #include <Protocol/LaurelPmic.h>
 
 static UINT8 Typec, Mode, SourceType, Otg, Owner, Pending;
-static UINT16 Offset[2];
+static UINT8 UsbIn, OtgConfig, TypecOwner, RolePending;
+static UINT16 Offset[3];
+static unsigned RoleWrites, OtgWrites;
 static unsigned Writes, ReadCommands, Delays, Cases, MissingMap, FailRead;
 static UINT32 ReadStatus, WriteStatus;
 static BOOLEAN BadReadback;
@@ -33,16 +35,20 @@ UINT32 EFIAPI MmioRead32(UINTN Address) {
   if (Address>=0x01C40900 && Address<0x01C41100) {
     UINTN Apid=(Address-0x01C40900)/4;
     if (MissingMap==1 || (MissingMap==2 && Apid==7)) return 0;
-    return Apid==7?(0x211U<<8):Apid==9?(0x215U<<8):0;
+    return Apid==7?(0x211U<<8):Apid==9?(0x215U<<8):Apid==11?(0x213U<<8):0;
   }
   if (Address>=0x01C0A700 && Address<0x01C0AF00)
-    return ((Address-0x01C0A700)/4)==7?Owner:0;
-  if (Address==0x01E70008) return WriteStatus;
-  for (unsigned I=0;I<2;I++) {
-    UINTN Base=0x03E00000+0x80*(I?9:7);
+    return ((Address-0x01C0A700)/4)==7?Owner:((Address-0x01C0A700)/4)==9?TypecOwner:0;
+  if (Address==0x01E70008 || Address==0x01E90008) return WriteStatus;
+  for (unsigned I=0;I<3;I++) {
+    UINTN Base=0x03E00000+0x80*(7+2*I);
     if (Address==Base+8) return FailRead==ReadCommands?3:ReadStatus;
     if (Address==Base+0x18) {
-      if (!I) { assert(Offset[I]==0x40);return BadReadback && Writes?(Otg^1U):Otg; }
+      if (!I) {
+        if (Offset[I]==0x53) return OtgConfig;
+        assert(Offset[I]==0x40);return BadReadback && Writes?(Otg^1U):Otg;
+      }
+      if (I==2) { assert(Offset[I]==0x10);return UsbIn; }
       if (Offset[I]==0x0B) return Typec;
       if (Offset[I]==0x44) return Mode;
       assert(Offset[I]==8);return SourceType;
@@ -52,17 +58,20 @@ UINT32 EFIAPI MmioRead32(UINTN Address) {
 }
 UINT32 EFIAPI MmioWrite32(UINTN Address,UINT32 Value) {
   assert(CurrentTpl==TPL_NOTIFY);
-  for (unsigned I=0;I<2;I++) if (Address==0x03E00000+0x80*(I?9:7)) {
+  for (unsigned I=0;I<3;I++) if (Address==0x03E00000+0x80*(7+2*I)) {
     assert((Value & 0xF8000000U)==(1U<<27));
     assert((Value&0xF)==0);Offset[I]=(UINT16)((Value>>4)&0xFF);
     ReadCommands++;return Value;
   }
-  assert(Owner==0);
-  if (Address==0x01E70010) Pending=(UINT8)Value;
+  if (Address==0x01E90010 || Address==0x01E90000) {
+    assert(TypecOwner==0);
+    if (Address==0x01E90010) RolePending=(UINT8)Value;
+    else { assert(Value==0x440);Mode=RolePending;RoleWrites++; }
+  } else if (Address==0x01E70010) { assert(Owner==0);Pending=(UINT8)Value; }
   else {
-    assert(Address==0x01E70000 && Value==0x400);
+    assert(Owner==0 && Address==0x01E70000 && Value==0x400);
     // A timeout/error can occur after the PMIC accepted a write.
-    Otg=Pending;
+    Otg=Pending;OtgWrites++;
   }
   Writes++;return Value;
 }
@@ -74,6 +83,7 @@ static void ResetState(void) {
   Typec=0x49;Mode=0;SourceType=8;Otg=0xA0;Owner=0;Pending=0;
   Writes=ReadCommands=Delays=MissingMap=FailRead=0;
   CurrentTpl=TPL_APPLICATION;ReadStatus=WriteStatus=1;BadReadback=FALSE;mStopped=FALSE;
+  UsbIn=OtgConfig=TypecOwner=RolePending=0;RoleWrites=OtgWrites=0;
 }
 static void TypecMatrix(void) {
   for (unsigned V=0;V<256;V++) {
@@ -143,6 +153,28 @@ static void DisableMatrix(void) {
   assert(ReadByte(MAX_APIDS,0x1140,&V)==EFI_INVALID_PARAMETER);
   assert(ReadByte(7,0x1140,NULL)==EFI_INVALID_PARAMETER);Cases++;
 }
+static void DrpMatrix(void) {
+  ResetState();Mode=0xE2;Typec=0x82;SourceType=0;
+  assert(SetDrp(TRUE)==EFI_SUCCESS && Mode==0xE0 && RoleWrites==1 && !OtgWrites);
+  assert(SetOtg(TRUE)==EFI_ACCESS_DENIED && !OtgWrites); // water/source guards remain active
+  assert(SetDrp(FALSE)==EFI_SUCCESS && Mode==0xE2 && RoleWrites==2 && !OtgWrites);Cases++;
+  for (unsigned I=0;I<6;I++) {
+    ResetState();Mode=2;Typec=0x82;
+    switch(I) { case 0:UsbIn=0x10;break;case 1:UsbIn=8;break;case 2:OtgConfig=2;break;
+      case 3:Otg|=1;break;case 4:Typec=0x09;break;case 5:Typec=0x10;break; }
+    assert(SetDrp(TRUE)==EFI_ACCESS_DENIED && !Writes && CurrentTpl==TPL_APPLICATION);Cases++;
+  }
+  ResetState();Mode=2;Typec=0x82;TypecOwner=3;
+  assert(SetDrp(TRUE)==EFI_ACCESS_DENIED && !Writes && CurrentTpl==TPL_APPLICATION);Cases++;
+  for (unsigned I=1;I<=7;I++) {
+    ResetState();Mode=2;Typec=0x82;FailRead=I;
+    assert(SetDrp(TRUE)==EFI_DEVICE_ERROR && CurrentTpl==TPL_APPLICATION);
+    if (I<7) assert(!Writes);
+    Cases++;
+  }
+  ResetState();Mode=2;Typec=0x82;WriteStatus=0;
+  assert(SetDrp(TRUE)==EFI_TIMEOUT && !OtgWrites && CurrentTpl==TPL_APPLICATION);Cases++;
+}
 int main(int Argc,char **Argv) {
   assert(sizeof(EFI_STATUS)==8 && EFI_ERROR(EFI_DEVICE_ERROR));
   const char *Group=Argc>1?Argv[1]:"all";
@@ -150,6 +182,7 @@ int main(int Argc,char **Argv) {
   if (!strcmp(Group,"owner") || !strcmp(Group,"all")) OwnerMatrix();
   if (!strcmp(Group,"errors") || !strcmp(Group,"all")) ErrorMatrix();
   if (!strcmp(Group,"disable") || !strcmp(Group,"all")) DisableMatrix();
+  if (!strcmp(Group,"drp") || !strcmp(Group,"all")) DrpMatrix();
   assert(Cases>0);printf("[LAUREL PMIC HARNESS PASS] %s cases=%u EFI_STATUS=%zu\n",Group,Cases,sizeof(EFI_STATUS));
   return 0;
 }

@@ -27,6 +27,7 @@ static UINT8 Typec, Mode, SourceType, Otg;
 static unsigned Reads, ControllerReads, Writes, Enables, Disables, PmicReads;
 static unsigned FailRead, FailEnable, FailDisable, Cases;
 static unsigned CacheCleans, Fences;
+static unsigned DrpEnables, DrpRestores, DrpFails, DrpRestoreFails, DrpAttach;
 static EFI_STATUS LocateStatus;
 static REG *Reg(UINTN Address) {
   for (unsigned I=0;I<sizeof(Regs)/sizeof(Regs[0]);I++)
@@ -57,6 +58,7 @@ static EFI_STATUS EFIAPI ReadPmic(UINT8 Sid,UINT16 Address,UINT8 *Value) {
     case 0x1544:*Value=Mode;break;
     case 0x1508:*Value=SourceType;break;
     case 0x1140:*Value=Otg;break;
+    case 0x1310:case 0x1153:*Value=0;break;
     default:assert(0);
   }
   return EFI_SUCCESS;
@@ -66,7 +68,17 @@ static EFI_STATUS EFIAPI OtgPmic(BOOLEAN On) {
   Disables++;if (FailDisable) return EFI_DEVICE_ERROR;
   Otg&=~1U;return EFI_SUCCESS;
 }
-static LAUREL_PMIC_PROTOCOL Pmic={ReadPmic,OtgPmic};
+static EFI_STATUS EFIAPI DrpPmic(BOOLEAN Enable) {
+  if (Enable) {
+    DrpEnables++;if (DrpFails) return EFI_ACCESS_DENIED;
+    Mode=0;if (DrpAttach) { Typec=0x49;SourceType=8; }
+  } else {
+    DrpRestores++;if (DrpRestoreFails) return EFI_DEVICE_ERROR;
+    Mode=2;
+  }
+  return EFI_SUCCESS;
+}
+static LAUREL_PMIC_PROTOCOL Pmic={ReadPmic,OtgPmic,DrpPmic};
 static EFI_STATUS EFIAPI Locate(EFI_GUID *Guid,VOID *Registration,VOID **Out) {
   (void)Guid;(void)Registration;*Out=&Pmic;return LocateStatus;
 }
@@ -81,6 +93,7 @@ static void ResetState(void) {
   Reads=ControllerReads=Writes=Enables=Disables=PmicReads=0;
   FailRead=FailEnable=FailDisable=0;LocateStatus=EFI_SUCCESS;
   CacheCleans=Fences=0;
+  DrpEnables=DrpRestores=DrpFails=DrpRestoreFails=DrpAttach=0;
   for (unsigned I=0;I<6;I++) Regs[I].Value=1;
   Reg(0x0141A004)->Value=0x80000000;
   Reg(0x016130B4)->Value=0x20;Reg(0x04E0C120)->Value=0x5533330A;
@@ -89,7 +102,7 @@ static void ResetState(void) {
   Reg(0x04E00000)->Value=0x01000040;Reg(0x04E00004)->Value=0x02000120;
   Reg(0x04E00014)->Value=0x3000;Reg(0x04E00018)->Value=0x2000;
   Reg(LAUREL_USB_STATE_ADDRESS)->Value=123;
-  mUsbChanged=FALSE;mUsbPmic=NULL;
+  mUsbChanged=FALSE;mTypecChanged=FALSE;mUsbPmic=NULL;
 }
 static void Restored(void) {
   assert(Reg(0x04E0C110)->Value==0x2000);
@@ -204,6 +217,22 @@ static void CleanupFailure(void) {
   FailDisable=0;LaurelUsbHostCleanup();
   assert(Otg==0 && !mUsbChanged);Restored();Cases++;
 }
+static void DrpCases(void) {
+  ResetState();Mode=2;Typec=0x82;SourceType=0;DrpAttach=1;
+  assert(LaurelUsbHostPrepare()==EFI_SUCCESS && DrpEnables==1 && Mode==0 && Otg==1);
+  LaurelUsbHostCleanup();Restored();assert(Mode==2 && !Otg && DrpRestores==1);Cases++;
+  ResetState();Mode=2;Typec=0x82;SourceType=0;
+  assert(LaurelUsbHostPrepare()==EFI_NOT_READY && !Enables && !Writes && Mode==2);
+  assert(DrpEnables==1 && DrpRestores==1);Cases++;
+  ResetState();Mode=2;Typec=0x82;SourceType=0;DrpFails=1;
+  assert(LaurelUsbHostPrepare()==EFI_ACCESS_DENIED && !Enables && Mode==2 && !mTypecChanged);Cases++;
+  ResetState();Mode=2;Typec=0x82;SourceType=0;DrpAttach=1;Regs[0].Value=0;
+  assert(LaurelUsbHostPrepare()==EFI_NOT_READY && !Enables && Mode==2 && !mTypecChanged);Cases++;
+  ResetState();Mode=2;Typec=0x82;SourceType=0;DrpRestoreFails=1;
+  assert(LaurelUsbHostPrepare()==EFI_DEVICE_ERROR && mTypecChanged && !Enables);
+  assert(LaurelUsbHostPrepare()==EFI_ALREADY_STARTED);
+  DrpRestoreFails=0;LaurelUsbHostCleanup();assert(!mTypecChanged && Mode==2);Cases++;
+}
 int main(int Argc,char **Argv) {
   assert(sizeof(UINTN)==8 && sizeof(EFI_STATUS)==8);
   assert(EFI_ERROR(EFI_DEVICE_ERROR));
@@ -214,6 +243,7 @@ int main(int Argc,char **Argv) {
   if (!strcmp(ModeName,"failures") || !strcmp(ModeName,"all")) FailureMatrix();
   if (!strcmp(ModeName,"caps") || !strcmp(ModeName,"all")) CapMatrix();
   if (!strcmp(ModeName,"cleanup-error") || !strcmp(ModeName,"all")) CleanupFailure();
+  if (!strcmp(ModeName,"drp") || !strcmp(ModeName,"all")) DrpCases();
   assert(Cases>0);printf("[LAUREL USB HARNESS PASS] %s cases=%u pointer=%zu EFI_STATUS=%zu\n",
                            ModeName,Cases,sizeof(void*),sizeof(EFI_STATUS));
   return 0;
