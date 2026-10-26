@@ -34,6 +34,9 @@
 
 [Components.common]
   Silicon/Qualcomm/sm6125/AcpiTables/AcpiTables.inf
+!if $(LAUREL_USB_ENABLE) == 1
+  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
+!endif
 
   Silicon/Qualcomm/sm6125/Drivers/InheritedUfsDxe/InheritedUfsDxe.inf
   MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf

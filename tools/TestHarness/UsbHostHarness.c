@@ -31,6 +31,7 @@ static unsigned FailRead, FailEnable, FailDisable, Cases;
 static unsigned CacheCleans, Fences;
 static unsigned DrpEnables, DrpRestores, DrpFails, DrpRestoreFails, DrpAttach;
 static EFI_STATUS LocateStatus;
+static EFI_STATUS NativeStopStatus;
 static unsigned ClockFailures, IgnoreClockRestore;
 static UINT32 InitialRoot;
 static REG *Reg(UINTN Address) {
@@ -107,6 +108,7 @@ static EFI_STATUS EFIAPI Locate(EFI_GUID *Guid,VOID *Registration,VOID **Out) {
 static EFI_BOOT_SERVICES Services={.LocateProtocol=Locate};
 EFI_BOOT_SERVICES *gBS=&Services;
 EFI_GUID gLaurelPmicProtocolGuid={0};
+EFI_STATUS LaurelUsbNativeStop(VOID) { return NativeStopStatus; }
 
 #include "../../GPLDrivers/Application/LaurelMenu/UsbHost.c"
 
@@ -115,6 +117,7 @@ static void ResetState(void) {
   AttachState=0x20;Subtype=0x25;
   Reads=ControllerReads=Writes=Enables=Disables=PmicReads=0;
   FailRead=FailEnable=FailDisable=0;LocateStatus=EFI_SUCCESS;
+  NativeStopStatus=EFI_SUCCESS;
   CacheCleans=Fences=0;
   DrpEnables=DrpRestores=DrpFails=DrpRestoreFails=DrpAttach=0;
   ClockFailures=IgnoreClockRestore=0;InitialRoot=0;
@@ -251,6 +254,13 @@ static void CleanupFailure(void) {
   assert(Otg==1 && mUsbChanged && Reg(LAUREL_USB_STATE_ADDRESS)->Value==0);
   FailDisable=0;LaurelUsbHostCleanup();
   assert(Otg==0 && !mUsbChanged);Restored();Cases++;
+  ResetState();Reg(0x0141D008)->Value=0x80000000;
+  assert(LaurelUsbHostPrepare()==EFI_SUCCESS);
+  unsigned Before=Writes;NativeStopStatus=EFI_DEVICE_ERROR;
+  assert(LaurelUsbHostCleanup()==EFI_DEVICE_ERROR && mUsbChanged && mClockChanges);
+  assert(Writes==Before && !Disables && Otg==1);
+  NativeStopStatus=EFI_SUCCESS;
+  assert(LaurelUsbHostCleanup()==EFI_SUCCESS && !mClockChanges && !Otg);Cases++;
 }
 static void DrpCases(void) {
   ResetState();Mode=2;Typec=0x82;SourceType=0;DrpAttach=1;

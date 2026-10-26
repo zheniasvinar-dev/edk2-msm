@@ -9,7 +9,7 @@ from firmware_harness import compile_harness, run_harness
 class FirmwareCompilerTests(unittest.TestCase):
     def check(self, compiler, flags=(), architecture='X64', prefix=()):
         with tempfile.TemporaryDirectory() as directory:
-            for source in ['UsbHostHarness.c', 'PmicHarness.c']:
+            for source in ['UsbHostHarness.c', 'PmicHarness.c', 'UsbNativeHarness.c']:
                 executable=Path(directory)/source.removesuffix('.c')
                 compile_harness(source, executable, compiler, architecture, flags)
                 self.assertIn('HARNESS PASS', run_harness(executable, prefix=prefix))

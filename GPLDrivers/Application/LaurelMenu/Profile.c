@@ -16,6 +16,7 @@
 #if LAUREL_USB_ENABLE
 extern EFI_STATUS LaurelUsbHostPrepare(VOID);
 extern EFI_STATUS LaurelUsbHostCleanup(VOID);
+extern EFI_STATUS LaurelUsbNativeStart(VOID);
 STATIC boot_main *mOriginalUefiOption;
 STATIC int RunUsbDiagnostic(VOID) {
   EFI_HANDLE *Handles = NULL;
@@ -61,6 +62,20 @@ STATIC int RunUsbDiagnostic(VOID) {
 STATIC int RunUsbOption(boot_config *Config) {
   int Result;
   if (strcmp(Config->ident, "usb-diagnostics") == 0) return RunUsbDiagnostic();
+  if (strcmp(Config->ident, "usb-menu") == 0) {
+    EFI_STATUS Status = LaurelUsbHostCleanup();
+    if (!EFI_ERROR(Status)) Status = LaurelUsbHostPrepare();
+    if (!EFI_ERROR(Status)) Status = LaurelUsbNativeStart();
+    Print(L"[USB] Menu keyboard preparation: %r\n", Status);
+    if (EFI_ERROR(Status)) {
+      EFI_STATUS CleanupStatus = LaurelUsbHostCleanup();
+      Print(L"[USB] Native failure cleanup: %r\n", CleanupStatus);
+      gBS->Stall(15000000);
+      return -1;
+    }
+    gBS->Stall(3000000);
+    return 0; // Host stays active while the menu/tools consume keyboard input.
+  }
   bool Usb = strcmp(Config->ident, "winpe-usb") == 0 ||
     confd_get_boolean_base(Config->key, "laurel_usb_host", false);
   Print(L"[USB] Selected %a; host preparation=%a\n", Config->ident, Usb ? "ON" : "OFF");
@@ -156,7 +171,7 @@ VOID LaurelMenuDefaults(VOID) {
   confd_set_boolean("boot.uefi_bootmenu", false);
   confd_set_integer("boot.timeout", -1);
 #if LAUREL_USB_ENABLE
-  confd_set_string("boot.default", "usb-diagnostics");
+  confd_set_string("boot.default", "usb-menu");
 #else
   confd_set_string("boot.default", "shell");
 #endif
@@ -180,6 +195,8 @@ VOID LaurelMenuProfile(VOID) {
   AddFileEntry("linux", "Linux diagnostic (RAM only)", "@bootitem-linux",
     L"\\EFI\\LaurelLinux\\legacy-initrd\\linux.efi", LinuxOptions, sizeof(LinuxOptions));
 #if LAUREL_USB_ENABLE
+  AddEntry("usb-menu", "Enable USB keyboard in menu", BOOT_UEFI_OPTION,
+    "@bootitem-uefi-bootitem");
   AddEntry("usb-diagnostics", "USB diagnostics (no Windows)", BOOT_UEFI_OPTION,
     "@bootitem-uefi-bootitem");
   if (boot_main_func[BOOT_UEFI_OPTION] != RunUsbOption) {

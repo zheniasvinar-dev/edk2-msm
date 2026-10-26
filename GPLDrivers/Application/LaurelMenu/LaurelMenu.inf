@@ -25,15 +25,23 @@
   IoLib
   TimerLib
   CacheMaintenanceLib
+  NonDiscoverableDeviceRegistrationLib
+  MemoryAllocationLib
 [Guids]
   gUefiShellFileGuid
 [Protocols]
   gEfiSimpleFileSystemProtocolGuid
   gLaurelPmicProtocolGuid
   gEfiSimpleTextInProtocolGuid
+  gEfiUsb2HcProtocolGuid
+  gEfiUsbIoProtocolGuid
+  gEfiPciIoProtocolGuid
+  gEfiDevicePathProtocolGuid
+  gEdkiiNonDiscoverableDeviceProtocolGuid
 [Pcd]
   gSimpleInitTokenSpaceGuid.PcdLoggerdUseConsole
 [Sources]
   LaurelMenu.c
   Profile.c
   UsbHost.c
+  UsbNative.c

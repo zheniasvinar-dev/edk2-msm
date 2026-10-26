@@ -20,8 +20,8 @@ class UsbMenuRouting(unittest.TestCase):
 #include <Library/UefiBootServicesTableLib.h>
 typedef struct { char ident[64],key[128]; } boot_config;
 typedef int boot_main(boot_config *);
-static unsigned Probes,Prepares,Cleanups,Boots,Stalls,FailCleanup;
-static EFI_STATUS PrepareStatus;
+static unsigned Probes,Prepares,Cleanups,Boots,Stalls,FailCleanup,Natives;
+static EFI_STATUS PrepareStatus,NativeStatus;
 static bool Flag,Prepared;
 static int RunUsbDiagnostic(void) {Probes++;return 42;}
 static bool confd_get_boolean_base(const char *Base,const char *Key,bool Default) {
@@ -29,23 +29,27 @@ static bool confd_get_boolean_base(const char *Base,const char *Key,bool Default
  assert(strcmp(Key,"laurel_usb_host")==0 && !Default);return Flag;
 }
 static EFI_STATUS LaurelUsbHostPrepare(void) {Prepares++;Prepared=!EFI_ERROR(PrepareStatus);return PrepareStatus;}
+static EFI_STATUS LaurelUsbNativeStart(void) {assert(Prepared);Natives++;return NativeStatus;}
 static EFI_STATUS LaurelUsbHostCleanup(void) {
  Cleanups++;Prepared=false;return Cleanups==FailCleanup?EFI_DEVICE_ERROR:EFI_SUCCESS;
 }
 static int Original(boot_config *Config) {(void)Config;Boots++;return 17;}
 static boot_main *mOriginalUefiOption=Original;
-static EFI_STATUS EFIAPI Stall(UINTN Us){assert(Us==8000000);Stalls++;return EFI_SUCCESS;}
+static EFI_STATUS EFIAPI Stall(UINTN Us){assert(Us==8000000 || Us==3000000 || Us==15000000);Stalls++;return EFI_SUCCESS;}
 static EFI_BOOT_SERVICES Services={.Stall=Stall};
 EFI_BOOT_SERVICES *gBS=&Services;
 UINTN EFIAPI Print(const CHAR16 *Format,...){(void)Format;return 0;}
 '''+body+r'''
 static boot_config Config;
 static void Reset(const char *Id) {
- Probes=Prepares=Cleanups=Boots=Stalls=FailCleanup=0;Flag=Prepared=false;PrepareStatus=EFI_SUCCESS;
+ Probes=Prepares=Cleanups=Boots=Stalls=FailCleanup=Natives=0;Flag=Prepared=false;PrepareStatus=NativeStatus=EFI_SUCCESS;
  strcpy(Config.ident,Id);strcpy(Config.key,"boot.configs.test.extra");
 }
 int main(void) {
  Reset("usb-diagnostics");assert(RunUsbOption(&Config)==42 && Probes==1 && !Prepares && !Boots);
+ Reset("usb-menu");assert(RunUsbOption(&Config)==0 && Natives==1 && Prepared && !Boots && Cleanups==1);
+ Reset("usb-menu");PrepareStatus=EFI_NOT_READY;assert(RunUsbOption(&Config)==-1 && !Natives && !Boots);
+ Reset("usb-menu");NativeStatus=EFI_DEVICE_ERROR;assert(RunUsbOption(&Config)==-1 && Natives==1 && !Prepared && Cleanups==2 && !Boots);
  Reset("winpe-usb");assert(RunUsbOption(&Config)==17 && Prepares==1 && Boots==1 && Cleanups==2);
  Reset("winpe");assert(RunUsbOption(&Config)==17 && !Prepares && Boots==1 && Cleanups==1);
  Reset("custom");Flag=true;assert(RunUsbOption(&Config)==17 && Prepares==1 && Boots==1);
@@ -58,6 +62,7 @@ int main(void) {
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory);(p/'test.c').write_text(harness)
             subprocess.run(['gcc-15','-std=gnu11','-O2','-fshort-wchar','-Wall','-Wextra','-Werror',
+                '-DEFIAPI=__attribute__((ms_abi))',
                 '-fsanitize=address,undefined','-I'+str(ROOT/'Common/edk2/MdePkg/Include'),
                 '-I'+str(ROOT/'Common/edk2/MdePkg/Include/X64'),str(p/'test.c'),'-o',str(p/'test')],
                 check=True,capture_output=True,text=True)

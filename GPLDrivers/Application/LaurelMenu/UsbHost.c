@@ -10,6 +10,7 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #if LAUREL_USB_ENABLE
+extern EFI_STATUS LaurelUsbNativeStop(VOID);
 #define USB_BASE 0x04E00000U
 #define USB_GCTL (USB_BASE + 0xC110)
 #define USB_ID (USB_BASE + 0xC120)
@@ -125,6 +126,11 @@ STATIC VOID PublishUsbState(UINT32 Value) {
 EFI_STATUS LaurelUsbHostCleanup(VOID) {
   EFI_STATUS Status = EFI_SUCCESS;
   PublishUsbState(0);
+  Status = LaurelUsbNativeStop();
+  if (EFI_ERROR(Status)) {
+    Print(L"[USB] Native controller stop incomplete: %r\n", Status);
+    return Status; // Keep clocks, mode and VBUS for any still-owned DMA buffers.
+  }
   if (mUsbChanged) {
     if (!mOtgWasOn && mUsbPmic != NULL) Status = mUsbPmic->SetOtg(FALSE);
     MmioWrite32(USB_GCTL, mSavedGctl);
