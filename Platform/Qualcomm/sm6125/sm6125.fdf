@@ -213,7 +213,10 @@ APRIORI DXE {
   #
   # Simple Init GUI
   #
-
+!if $(LAUREL_GUI_BOOT) == 1
+  INF GPLDrivers/Drivers/LaurelButtonsDxe/LaurelButtonsDxe.inf
+  INF GPLDrivers/Application/LaurelMenu/LaurelMenu.inf
+!endif
 
 !if $(AB_SLOTS_SUPPORT) == TRUE
   INF GPLDrivers/Drivers/BootSlotDxe/BootSlotDxe.inf

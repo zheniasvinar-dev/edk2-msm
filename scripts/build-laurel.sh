@@ -6,6 +6,7 @@ mode=DEBUG
 ufs=0
 diagnostic=0
 linux_probe=0
+gui=0
 extra=()
 for arg in "$@"; do
   case "$arg" in
@@ -14,12 +15,16 @@ for arg in "$@"; do
     --boot-diagnostic) diagnostic=1 ;;
     --boot-trace) diagnostic=2; ufs=1 ;;
     --linux-probe) linux_probe=1; ufs=1 ;;
+    --gui) gui=1; ufs=1 ;;
     --incremental) extra+=(--skip-rootfs-gen) ;;
-    *) echo "Usage: $0 [--release] [--incremental] [--ufs-experiment] [--boot-diagnostic | --boot-trace | --linux-probe]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--release] [--incremental] [--ufs-experiment] [--boot-diagnostic | --boot-trace | --linux-probe | --gui]" >&2; exit 2 ;;
   esac
 done
 if [ "$diagnostic" -ne 0 ] && [ "$linux_probe" -eq 1 ]; then
   echo "Windows handoff diagnostics and Linux boot are separate test modes." >&2; exit 2
+fi
+if [ "$gui" -eq 1 ] && { [ "$diagnostic" -ne 0 ] || [ "$linux_probe" -eq 1 ]; }; then
+  echo "The interactive menu is separate from automatic boot probes." >&2; exit 2
 fi
 "$repo/scripts/check-deps.sh"
 python3 "$repo/scripts/validate-memory-map.py"
@@ -28,10 +33,12 @@ if [ "$ufs" -eq 1 ]; then out="$out/ufs-experiment"; fi
 if [ "$diagnostic" -eq 1 ]; then out="$work/artifacts/boot-diagnostic"; fi
 if [ "$diagnostic" -eq 2 ]; then out="$work/artifacts/boot-trace"; fi
 if [ "$linux_probe" -eq 1 ]; then out="$work/artifacts/linux-probe"; fi
+if [ "$gui" -eq 1 ]; then out="$work/artifacts/gui"; fi
 mkdir -p "$out" "$work/logs"
 export LAUREL_UFS_ENABLE="$ufs"
 export LAUREL_BOOT_DIAGNOSTIC="$diagnostic"
 export LAUREL_LINUX_BOOT="$linux_probe"
+export LAUREL_GUI_BOOT="$gui"
 export BUILD_CC="$repo/scripts/host-cc"
 export BUILD_CXX=${HOST_CXX_COMPILER:-g++-15}
 export CLANG38_BIN=${CLANG38_BIN:-/usr/lib/llvm-21/bin/}

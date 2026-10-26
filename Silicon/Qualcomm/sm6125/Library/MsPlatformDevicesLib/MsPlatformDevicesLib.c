@@ -19,6 +19,9 @@
 #include <Library/SerialPortLib.h>
 
 STATIC VOID Report(CHAR16 *Name, BOOLEAN Pass);
+#if LAUREL_GUI_BOOT
+VOID InstallReadCompatibility(VOID);
+#endif
 #if LAUREL_LINUX_BOOT
 VOID BootLinuxProbe(VOID);
 #endif
@@ -215,7 +218,7 @@ VOID EFIAPI PlatformSetup(VOID) {
   Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &Count, &Handles);
   DEBUG((DEBUG_ERROR, "Block I/O handles: %u (including logical partitions)\n", EFI_ERROR(Status) ? 0 : Count));
   if (!EFI_ERROR(Status)) FreePool(Handles);
-#if LAUREL_BOOT_DIAGNOSTIC
+#if LAUREL_BOOT_DIAGNOSTIC || LAUREL_GUI_BOOT
   InstallReadCompatibility();
 #endif
 #if LAUREL_LINUX_BOOT

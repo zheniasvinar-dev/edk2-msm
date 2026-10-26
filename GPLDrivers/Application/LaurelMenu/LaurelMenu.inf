@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: LGPL-3.0-or-later
+[Defines]
+  INF_VERSION = 0x00010005
+  BASE_NAME = LaurelMenu
+  FILE_GUID = 6125A300-26E0-4FF2-8562-587BA4C13201
+  MODULE_TYPE = UEFI_APPLICATION
+  VERSION_STRING = 0.1
+  ENTRY_POINT = UefiMain
+[BuildOptions]
+  GCC:*_*_*_CC_FLAGS = -include src/config-uefi.h
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  ShellPkg/ShellPkg.dec
+  SimpleInit.dec
+[LibraryClasses]
+  LuaLib
+  DebugLib
+  UefiBootManagerLib
+  ReportStatusCodeLib
+  SimpleInitGUI
+  UefiApplicationEntryPoint
+  DevicePathLib
+[Guids]
+  gUefiShellFileGuid
+[Protocols]
+  gEfiSimpleFileSystemProtocolGuid
+[Pcd]
+  gSimpleInitTokenSpaceGuid.PcdLoggerdUseConsole
+[Sources]
+  LaurelMenu.c
+  Profile.c

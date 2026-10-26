@@ -8,7 +8,7 @@
 #include <Library/MemoryAllocationLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 
-#if LAUREL_BOOT_DIAGNOSTIC
+#if LAUREL_BOOT_DIAGNOSTIC || LAUREL_GUI_BOOT
 typedef struct {
   EFI_BLOCK_IO_PROTOCOL *Io;
   EFI_BLOCK_READ Read;

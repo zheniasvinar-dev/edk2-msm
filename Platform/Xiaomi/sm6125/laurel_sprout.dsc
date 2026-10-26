@@ -17,7 +17,13 @@
 !include Platform/Qualcomm/sm6125/sm6125.dsc
 
 [BuildOptions.common]
-  GCC:*_*_AARCH64_CC_FLAGS = -DLAUREL_BOOT_DIAGNOSTIC=$(LAUREL_BOOT_DIAGNOSTIC) -DLAUREL_LINUX_BOOT=$(LAUREL_LINUX_BOOT)
+  GCC:*_*_AARCH64_CC_FLAGS = -DLAUREL_BOOT_DIAGNOSTIC=$(LAUREL_BOOT_DIAGNOSTIC) -DLAUREL_LINUX_BOOT=$(LAUREL_LINUX_BOOT) -DLAUREL_GUI_BOOT=$(LAUREL_GUI_BOOT)
+
+!if $(LAUREL_GUI_BOOT) == 1
+[Components.common]
+  GPLDrivers/Application/LaurelMenu/LaurelMenu.inf
+  GPLDrivers/Drivers/LaurelButtonsDxe/LaurelButtonsDxe.inf
+!endif
 
 [PcdsFixedAtBuild.common]
 !if $(TARGET) == DEBUG

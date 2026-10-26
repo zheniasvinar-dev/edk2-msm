@@ -142,6 +142,7 @@ function _build(){
         -D LAUREL_UFS_ENABLE="${LAUREL_UFS_ENABLE:-0}" \
         -D LAUREL_BOOT_DIAGNOSTIC="${LAUREL_BOOT_DIAGNOSTIC:-0}" \
         -D LAUREL_LINUX_BOOT="${LAUREL_LINUX_BOOT:-0}" \
+        -D LAUREL_GUI_BOOT="${LAUREL_GUI_BOOT:-0}" \
 		||return "$?"
 	_call_hook platform_build_kernel||return "$?"
 	_call_hook platform_build_bootimg||return "$?"
@@ -296,7 +297,7 @@ export GCC5_AARCH64_PREFIX="${CROSS_COMPILE}"
 export CLANG38_AARCH64_PREFIX="${CROSS_COMPILE}"
 export PACKAGES_PATH="$_EDK2:$_EDK2_PLATFORMS:$_SIMPLE_INIT:$PWD:$PWD/GPLDrivers"
 export WORKSPACE="${OUTDIR}/workspace"
-GITCOMMIT="$(git describe --tags --always)"||GITCOMMIT="unknown"
+GITCOMMIT="$(git describe --tags --always --dirty)"||GITCOMMIT="unknown"
 export GITCOMMIT
 echo > ramdisk
 set -e

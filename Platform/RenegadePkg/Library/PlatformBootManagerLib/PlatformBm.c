@@ -695,6 +695,22 @@ VOID EFIAPI PlatformBootManagerAfterConsole(VOID)
 #endif
 
   PlatformSetup();
+#if LAUREL_GUI_BOOT
+  {
+    EFI_GUID MenuGuid = {0x6125a300,0x26e0,0x4ff2,{0x85,0x62,0x58,0x7b,0xa4,0xc1,0x32,0x01}};
+    EFI_BOOT_MANAGER_LOAD_OPTION *Options;
+    UINTN Count, Index;
+    UINT16 Number = PlatformRegisterFvBootOption(&MenuGuid, L"Mi A3 Boot Menu", LOAD_OPTION_ACTIVE);
+    Options = EfiBootManagerGetLoadOptions(&Count, LoadOptionTypeBoot);
+    for (Index = 0; Index < Count; Index++) {
+      if (Options[Index].OptionNumber == Number) {
+        EfiBootManagerBoot(&Options[Index]);
+        break;
+      }
+    }
+    EfiBootManagerFreeLoadOptions(Options, Count);
+  }
+#endif
 }
 
 /**

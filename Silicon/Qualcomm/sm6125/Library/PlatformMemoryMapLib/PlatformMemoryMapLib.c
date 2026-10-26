@@ -18,6 +18,12 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX mMap[] = {
   {"Ramoops", 0x61600000,0x00100000,AddMem,MEM_RES,SYS_MEM_CAP,Reserv,UNCACHED_UNBUFFERED},
   {"UFS HCI",0x04804000,0x00003000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
   {"MDP inherited",0x05E00000,0x00085000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+#if LAUREL_GUI_BOOT
+  // Live DT: SPMI v5 core, APID ownership table and read-only observer window.
+  {"SPMI Core",0x01C40000,0x00002000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+  {"SPMI Config",0x01C0A000,0x00026000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+  {"SPMI Observer",0x03E00000,0x00100000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+#endif
   // Upper RAM exists in the live ABL FDT and recovery iomem. Reserve the
   // union of downstream and upstream Mi A3 upper-memory carve-outs.
   {"Upper RAM A",0x90800000,0x62800000,AddMem,SYS_MEM,SYS_MEM_CAP,Conv,WRITE_BACK},
