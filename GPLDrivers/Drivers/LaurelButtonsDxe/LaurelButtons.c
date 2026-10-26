@@ -24,7 +24,7 @@ STATIC EFI_SIMPLE_TEXT_INPUT_PROTOCOL mInput;
 STATIC EFI_INPUT_KEY mQueue[QUEUE_SIZE];
 STATIC UINTN mHead, mTail;
 STATIC UINT8 mCandidate, mStable, mSamples;
-STATIC BOOLEAN mArmed, mStopped;
+STATIC BOOLEAN mArmed, mStopped, mBackChord;
 
 // The live FDT says EE 0. Prefer its APID, otherwise the first PPID mapping,
 // matching Linux v5 selection. Read access is checked by the observer itself.
@@ -76,10 +76,11 @@ STATIC EFI_STATUS ReadButtons(UINT8 *Buttons) {
 STATIC VOID QueueKey(UINT8 Buttons) {
   EFI_INPUT_KEY Key = {0, 0};
   UINTN Next = (mTail + 1) % QUEUE_SIZE;
-  // Ignore chords; never synthesize a reset or selection from a stuck key.
+  // The volume-only chord provides Back/Escape without a touchscreen or OTG.
   if (Buttons == 1) Key.ScanCode = SCAN_UP;
   else if (Buttons == 2) Key.ScanCode = SCAN_DOWN;
   else if (Buttons == 4) Key.UnicodeChar = CHAR_CARRIAGE_RETURN;
+  else if (Buttons == 3) Key.ScanCode = SCAN_ESC;
   else return;
   if (Next == mHead) return;
   mQueue[mTail] = Key;
@@ -108,6 +109,12 @@ STATIC VOID EFIAPI Poll(EFI_EVENT Event, VOID *Context) {
   }
   if (Buttons == mStable) return;
   mStable = Buttons;
+  if (mBackChord) {
+    // Release either volume key without accidentally moving the selection.
+    if (Buttons == 0) mBackChord = FALSE;
+    return;
+  }
+  if (Buttons == 3) mBackChord = TRUE;
   if (Buttons != 0) QueueKey(Buttons);
 }
 
@@ -123,6 +130,7 @@ STATIC EFI_STATUS EFIAPI Reset(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *This, BOOLEAN Ext
   (VOID)This; (VOID)Extended;
   mHead = mTail = 0;
   mArmed = FALSE;
+  mBackChord = FALSE;
   mSamples = 0;
   return mStopped ? EFI_DEVICE_ERROR : EFI_SUCCESS;
 }

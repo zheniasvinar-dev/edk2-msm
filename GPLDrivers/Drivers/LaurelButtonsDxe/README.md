@@ -20,5 +20,8 @@ GPIO mode/pull, reset timers and power rails are inherited and never written.
 Unknown revision, absent PPID, denied read or timeout rejects/stops input.
 The driver requires all keys to be released before arming and emits one event
 per debounced press. VolumeUp/Down -> scan Up/Down; Power -> Enter.
+Both volume buttons -> Escape/Back, with no selection motion during release.
+All keys must be released after that chord before another press is accepted.
 
-Hardware navigation remains unverified until recorded in the session evidence.
+v21 navigation/Power and the tools screen were confirmed by the owner.
+The new Back chord still requires a hardware observation.

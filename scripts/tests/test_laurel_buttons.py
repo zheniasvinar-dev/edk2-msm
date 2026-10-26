@@ -43,6 +43,7 @@ struct INPUT {
 #define EFI_ERROR(s) ((s)<0)
 #define SCAN_UP 1
 #define SCAN_DOWN 2
+#define SCAN_ESC 23
 #define CHAR_CARRIAGE_RETURN 13
 #define TPL_NOTIFY 16
 #define DEBUG(x) do {} while(0)
@@ -106,14 +107,20 @@ int main(void) {
  gpio=1; ticks(3); pon=2; ticks(3); assert(take().ScanCode==SCAN_DOWN);
  pon=0; ticks(3); pon=1; ticks(3); assert(take().UnicodeChar==13);
  pon=0; ticks(3); pon=3; ticks(3); assert(mHead==mTail); // chord ignored
- pon=0; ticks(3); WaitKey(NULL,NULL);
+ pon=0; ticks(3);
+ gpio=0; pon=2; ticks(3); assert(take().ScanCode==SCAN_ESC);
+ ticks(20); assert(mHead==mTail); // hold Back without repeats
+ pon=0; ticks(3); assert(mHead==mTail); // partial release is not Up
+ gpio=1; ticks(3);
+ gpio=0; ticks(3); assert(take().ScanCode==SCAN_UP);
+ gpio=1; ticks(3); WaitKey(NULL,NULL);
  assert(ReadKey(&mInput,NULL)==EFI_INVALID_PARAMETER);
  assert(Reset(&mInput,0)==0 && !mArmed);
  mode=2; Poll(NULL,NULL); assert(mStopped);
  unsigned before=writes; ticks(100); assert(writes==before);
  assert(Reset(&mInput,0)==EFI_DEVICE_ERROR);
  ExitBoot(NULL,NULL); assert(mStopped);
- assert(signals==3 && writes>0 && reads>0);
+ assert(signals==5 && writes>0 && reads>0);
  return 0;
 }
 '''
