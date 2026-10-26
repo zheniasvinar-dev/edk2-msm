@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+// Real EDK2 types/ABI and unmodified production C; MMIO/PMIC are simulated.
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#undef NULL
+#include <Uefi.h>
+#include <Library/IoLib.h>
+#include <Library/TimerLib.h>
+#include <Library/UefiLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/LaurelPmic.h>
+
+typedef struct { UINTN Address; UINT32 Value; } REG;
+static REG Regs[] = {
+  {0x0141A010,1},{0x0141A014,1},{0x0141A018,1},
+  {0x0141A080,1},{0x0141A084,1},{0x0141D008,1},{0x0141A004,0x80000000},
+  {0x016130B4,0x20},{0x04E0C120,0x5533330A},
+  {0x04E0C110,0x2000},{0x04E0C200,0x140},{0x04E0C704,0x80000000},
+  {0x04E0C70C,1U<<22},{0x04E00000,0x01000040},{0x04E00004,0x02000120},
+  {0x04E00014,0x3000},{0x04E00018,0x2000},
+  {LAUREL_USB_STATE_ADDRESS,0}
+};
+static UINT8 Typec, Mode, SourceType, Otg;
+static unsigned Reads, ControllerReads, Writes, Enables, Disables, PmicReads;
+static unsigned FailRead, FailEnable, FailDisable, Cases;
+static EFI_STATUS LocateStatus;
+static REG *Reg(UINTN Address) {
+  for (unsigned I=0;I<sizeof(Regs)/sizeof(Regs[0]);I++)
+    if (Regs[I].Address==Address) return &Regs[I];
+  fprintf(stderr,"Unknown MMIO: %llx\n",(unsigned long long)Address);abort();
+}
+UINT32 EFIAPI MmioRead32(UINTN Address) {
+  Reads++;
+  if (Address>=0x04E00000 && Address<0x04F00000) ControllerReads++;
+  return Reg(Address)->Value;
+}
+UINT32 EFIAPI MmioWrite32(UINTN Address, UINT32 Value) {
+  if (Address!=LAUREL_USB_STATE_ADDRESS) Writes++;
+  Reg(Address)->Value=Value;return Value;
+}
+UINTN EFIAPI MicroSecondDelay(UINTN Us) { return Us; }
+UINTN EFIAPI Print(CONST CHAR16 *Format,...) { (void)Format;return 0; }
+static EFI_STATUS EFIAPI ReadPmic(UINT8 Sid,UINT16 Address,UINT8 *Value) {
+  assert(Sid==2);PmicReads++;
+  if (FailRead==PmicReads) return EFI_DEVICE_ERROR;
+  switch(Address) {
+    case 0x150B:*Value=Typec;break;
+    case 0x1544:*Value=Mode;break;
+    case 0x1508:*Value=SourceType;break;
+    case 0x1140:*Value=Otg;break;
+    default:assert(0);
+  }
+  return EFI_SUCCESS;
+}
+static EFI_STATUS EFIAPI OtgPmic(BOOLEAN On) {
+  if (On) { Enables++;Otg|=1;return FailEnable?EFI_DEVICE_ERROR:EFI_SUCCESS; }
+  Disables++;if (FailDisable) return EFI_DEVICE_ERROR;
+  Otg&=~1U;return EFI_SUCCESS;
+}
+static LAUREL_PMIC_PROTOCOL Pmic={ReadPmic,OtgPmic};
+static EFI_STATUS EFIAPI Locate(EFI_GUID *Guid,VOID *Registration,VOID **Out) {
+  (void)Guid;(void)Registration;*Out=&Pmic;return LocateStatus;
+}
+static EFI_BOOT_SERVICES Services={.LocateProtocol=Locate};
+EFI_BOOT_SERVICES *gBS=&Services;
+EFI_GUID gLaurelPmicProtocolGuid={0};
+
+#include "../../GPLDrivers/Application/LaurelMenu/UsbHost.c"
+
+static void ResetState(void) {
+  Typec=0x49;Mode=0;SourceType=8;Otg=0;
+  Reads=ControllerReads=Writes=Enables=Disables=PmicReads=0;
+  FailRead=FailEnable=FailDisable=0;LocateStatus=EFI_SUCCESS;
+  for (unsigned I=0;I<6;I++) Regs[I].Value=1;
+  Reg(0x0141A004)->Value=0x80000000;
+  Reg(0x016130B4)->Value=0x20;Reg(0x04E0C120)->Value=0x5533330A;
+  Reg(0x04E0C110)->Value=0x2000;Reg(0x04E0C200)->Value=0x140;
+  Reg(0x04E0C704)->Value=0x80000000;Reg(0x04E0C70C)->Value=1U<<22;
+  Reg(0x04E00000)->Value=0x01000040;Reg(0x04E00004)->Value=0x02000120;
+  Reg(0x04E00014)->Value=0x3000;Reg(0x04E00018)->Value=0x2000;
+  Reg(LAUREL_USB_STATE_ADDRESS)->Value=123;
+  mUsbChanged=FALSE;mUsbPmic=NULL;
+}
+static void Restored(void) {
+  assert(Reg(0x04E0C110)->Value==0x2000);
+  assert(Reg(0x04E0C200)->Value==0x140);
+  assert(Reg(0x04E0C704)->Value==0x80000000);
+  assert(Reg(LAUREL_USB_STATE_ADDRESS)->Value==0);
+}
+static void Smoke(void) {
+  ResetState();assert(LaurelUsbHostPrepare()==EFI_SUCCESS);
+  assert(Reg(LAUREL_USB_STATE_ADDRESS)->Value==LAUREL_USB_READY && Otg==1);
+  LaurelUsbHostCleanup();Restored();assert(Otg==0);Cases++;
+}
+static void Repeated(void) {
+  ResetState();assert(LaurelUsbHostPrepare()==EFI_SUCCESS);
+  unsigned Before=Writes,BeforeEnables=Enables;
+  assert(LaurelUsbHostPrepare()==EFI_ALREADY_STARTED);
+  assert(Writes==Before && Enables==BeforeEnables);
+  assert(Reg(LAUREL_USB_STATE_ADDRESS)->Value==LAUREL_USB_READY);
+  LaurelUsbHostCleanup();Restored();assert(Otg==0);
+  Before=Writes;LaurelUsbHostCleanup();assert(Writes==Before);Cases++;
+}
+static void TypecMatrix(void) {
+  for (unsigned V=0;V<256;V++) {
+    ResetState();Typec=(UINT8)V;
+    BOOLEAN Ready=(V&0x49)==0x49 && (V&0x90)==0;
+    EFI_STATUS Status=LaurelUsbHostPrepare();
+    if (!Ready) {
+      assert(EFI_ERROR(Status));assert(!Writes && !Enables && !ControllerReads);
+      assert(Reg(LAUREL_USB_STATE_ADDRESS)->Value==0);
+    } else { assert(Status==EFI_SUCCESS);LaurelUsbHostCleanup();Restored(); }
+    Cases++;
+  }
+  for (unsigned V=0;V<32;V++) {
+    ResetState();SourceType=(UINT8)V;
+    EFI_STATUS Status=LaurelUsbHostPrepare();
+    if (V!=4 && V!=8) assert(EFI_ERROR(Status) && !Writes && !Enables && !ControllerReads);
+    else { assert(Status==EFI_SUCCESS);LaurelUsbHostCleanup();Restored(); }
+    Cases++;
+  }
+  for (unsigned V=0;V<8;V++) {
+    ResetState();Mode=(UINT8)V;EFI_STATUS Status=LaurelUsbHostPrepare();
+    if (V&3) assert(EFI_ERROR(Status) && !Writes && !Enables && !ControllerReads);
+    else { assert(Status==EFI_SUCCESS);LaurelUsbHostCleanup();Restored(); }
+    Cases++;
+  }
+}
+static void FailureMatrix(void) {
+  ResetState();LocateStatus=EFI_NOT_FOUND;
+  assert(LaurelUsbHostPrepare()==EFI_NOT_FOUND && !Writes && !Reads);Cases++;
+  for (unsigned I=1;I<=4;I++) {
+    ResetState();FailRead=I;
+    assert(LaurelUsbHostPrepare()==EFI_DEVICE_ERROR && !Writes && !Enables);Cases++;
+  }
+  for (unsigned I=0;I<6;I++) for (unsigned J=0;J<4;J++) {
+    static UINT32 Values[]={0,0x80000000,0x80000001,0xFFFFFFFF};
+    ResetState();Regs[I].Value=Values[J];
+    assert(LaurelUsbHostPrepare()==EFI_NOT_READY && !Writes && !ControllerReads);Cases++;
+  }
+  const REG Bad[]={{0x0141A004,0},{0x0141A004,1},{0x0141A004,0x80000001},
+                   {0x016130B4,1},{0x04E0C120,0},{0x04E0C110,0x2800},
+                   {0x04E0C200,0x80000140}};
+  for (unsigned I=0;I<sizeof(Bad)/sizeof(Bad[0]);I++) {
+    ResetState();Reg(Bad[I].Address)->Value=Bad[I].Value;
+    assert(LaurelUsbHostPrepare()==EFI_NOT_READY && !Writes && !Enables);Cases++;
+  }
+  ResetState();Reg(0x04E0C70C)->Value=0;
+  assert(LaurelUsbHostPrepare()==EFI_TIMEOUT && !Enables);Restored();Cases++;
+  ResetState();FailEnable=1;
+  assert(EFI_ERROR(LaurelUsbHostPrepare()) && Otg==0);Restored();Cases++;
+  ResetState();Otg=0xA1;assert(LaurelUsbHostPrepare()==EFI_SUCCESS);
+  LaurelUsbHostCleanup();assert(Otg==0xA1 && !Disables);Restored();Cases++;
+  ResetState();Reg(0x04E0C110)->Value=0x1000;
+  assert(LaurelUsbHostPrepare()==EFI_SUCCESS);LaurelUsbHostCleanup();
+  assert(Reg(0x04E0C110)->Value==0x1000 && !Otg);Cases++;
+  ResetState();Reg(0x04E0C704)->Value=0;
+  assert(LaurelUsbHostPrepare()==EFI_SUCCESS);LaurelUsbHostCleanup();
+  assert(Reg(0x04E0C704)->Value==0 && !Otg);Cases++;
+  ResetState();FailEnable=FailDisable=1;
+  assert(LaurelUsbHostPrepare()==EFI_DEVICE_ERROR && mUsbChanged);
+  assert(Reg(LAUREL_USB_STATE_ADDRESS)->Value==0);
+  FailDisable=0;LaurelUsbHostCleanup();Restored();assert(!Otg);Cases++;
+}
+static void CapMatrix(void) {
+  const UINT32 Caps[]={0,0xFFFF0040,0x009F0040,0x01210040,0x01000000,0x0100001F,0x01000081};
+  for (unsigned I=0;I<sizeof(Caps)/sizeof(Caps[0]);I++) {
+    ResetState();Reg(0x04E00000)->Value=Caps[I];
+    assert(LaurelUsbHostPrepare()==EFI_DEVICE_ERROR && !Enables);Restored();Cases++;
+  }
+  ResetState();Reg(0x04E00004)->Value=0;
+  assert(LaurelUsbHostPrepare()==EFI_DEVICE_ERROR && !Enables);Restored();Cases++;
+  const UINT32 Params[]={0x02000020,0x02000100,0x0207FF20,0x00000120,0x11000120};
+  for (unsigned I=0;I<sizeof(Params)/sizeof(Params[0]);I++) {
+    ResetState();Reg(0x04E00004)->Value=Params[I];
+    assert(LaurelUsbHostPrepare()==EFI_DEVICE_ERROR && !Enables);Restored();Cases++;
+  }
+  const UINT32 Offsets[]={0,0x40,0x8000,0xFFFFFFFC};
+  for (unsigned I=0;I<sizeof(Offsets)/sizeof(Offsets[0]);I++) {
+    for (unsigned J=0;J<2;J++) {
+      ResetState();Reg(J?0x04E00018:0x04E00014)->Value=Offsets[I];
+      assert(LaurelUsbHostPrepare()==EFI_DEVICE_ERROR && !Enables);Restored();Cases++;
+    }
+  }
+  ResetState();Reg(0x04E00014)->Value=0x2000;
+  assert(LaurelUsbHostPrepare()==EFI_DEVICE_ERROR && !Enables);Restored();Cases++;
+}
+static void CleanupFailure(void) {
+  ResetState();assert(LaurelUsbHostPrepare()==EFI_SUCCESS);
+  FailDisable=1;LaurelUsbHostCleanup();
+  assert(Otg==1 && mUsbChanged && Reg(LAUREL_USB_STATE_ADDRESS)->Value==0);
+  FailDisable=0;LaurelUsbHostCleanup();
+  assert(Otg==0 && !mUsbChanged);Restored();Cases++;
+}
+int main(int Argc,char **Argv) {
+  assert(sizeof(UINTN)==8 && sizeof(EFI_STATUS)==8);
+  assert(EFI_ERROR(EFI_DEVICE_ERROR));
+  const char *ModeName=Argc>1?Argv[1]:"all";
+  if (!strcmp(ModeName,"smoke") || !strcmp(ModeName,"all")) Smoke();
+  if (!strcmp(ModeName,"repeat") || !strcmp(ModeName,"all")) Repeated();
+  if (!strcmp(ModeName,"typec") || !strcmp(ModeName,"all")) TypecMatrix();
+  if (!strcmp(ModeName,"failures") || !strcmp(ModeName,"all")) FailureMatrix();
+  if (!strcmp(ModeName,"caps") || !strcmp(ModeName,"all")) CapMatrix();
+  if (!strcmp(ModeName,"cleanup-error") || !strcmp(ModeName,"all")) CleanupFailure();
+  assert(Cases>0);printf("[LAUREL USB HARNESS PASS] %s cases=%u pointer=%zu EFI_STATUS=%zu\n",
+                           ModeName,Cases,sizeof(void*),sizeof(EFI_STATUS));
+  return 0;
+}

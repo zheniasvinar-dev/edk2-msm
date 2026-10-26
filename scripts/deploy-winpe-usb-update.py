@@ -72,8 +72,10 @@ def deploy(args):
     finally:
         adb(args.serial, 'shell', 'umount ' + MOUNT)
     save()
-    adb(args.serial, 'shell', 'mount -t vfat -o rw /dev/block/by-name/esp ' + MOUNT)
     try:
+        # A lost reply can mean the mount succeeded. Enter cleanup scope before
+        # sending it, so an ambiguous transport failure still attempts unmount.
+        adb(args.serial, 'shell', 'mount -t vfat -o rw /dev/block/by-name/esp ' + MOUNT)
         journal['state'] = 'STAGING'; save()
         adb(args.serial, 'shell', ': > ' + shlex.quote(STAGED))
         with tempfile.TemporaryDirectory() as directory, args.wim.open('rb') as stream:
@@ -103,8 +105,11 @@ def deploy(args):
         journal['state'] = 'INTERRUPTED_REVIEW_REQUIRED'; save()
         raise
     finally:
-        adb(args.serial, 'shell', 'rm -f ' + PIECE)
-        adb(args.serial, 'shell', 'umount ' + MOUNT)
+        try:
+            adb(args.serial, 'shell', 'rm -f ' + PIECE)
+        finally:
+            # Failure to remove a RAM staging piece must not skip FAT unmount.
+            adb(args.serial, 'shell', 'umount ' + MOUNT)
     adb(args.serial, 'shell', 'mount -t vfat -o ro /dev/block/by-name/esp ' + MOUNT)
     try:
         require(remote_sha(CURRENT) == wanted and remote_sha(SAVED) == old,

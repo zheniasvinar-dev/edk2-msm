@@ -27,33 +27,44 @@ STATIC LAUREL_PMIC_PROTOCOL *mUsbPmic;
 STATIC UINT32 mSavedGctl, mSavedPhycfg, mSavedDctl;
 STATIC BOOLEAN mUsbChanged, mOtgWasOn;
 
-VOID LaurelUsbHostCleanup(VOID) {
+EFI_STATUS LaurelUsbHostCleanup(VOID) {
+  EFI_STATUS Status = EFI_SUCCESS;
   MmioWrite32(LAUREL_USB_STATE_ADDRESS, 0);
   if (mUsbChanged) {
-    if (!mOtgWasOn && mUsbPmic != NULL) mUsbPmic->SetOtg(FALSE);
+    if (!mOtgWasOn && mUsbPmic != NULL) Status = mUsbPmic->SetOtg(FALSE);
     MmioWrite32(USB_GCTL, mSavedGctl);
     MmioWrite32(USB_PHYCFG, mSavedPhycfg);
     MmioWrite32(USB_DCTL, mSavedDctl);
-    mUsbChanged = FALSE;
+    // A failed/ambiguous PMIC disable must remain retryable. Keep the original
+    // snapshot and block another preparation; never report a completed rollback.
+    if (EFI_ERROR(Status)) {
+      Print(L"[USB] OTG disable unconfirmed: %r; cleanup retry required.\n", Status);
+    } else mUsbChanged = FALSE;
   }
+  return Status;
 }
 
 EFI_STATUS LaurelUsbHostPrepare(VOID) {
   EFI_STATUS Status;
-  UINT8 Typec, Mode, Otg;
+  UINT8 Typec, Mode, Source, Otg;
   UINT32 Master, Sleep, Utmi, SysAxi, CfgAxi, PhyAhb, Gdsc, Id, Phy, Gctl, Dctl, Cap, Params;
+  UINT32 Slots, Intrs, Ports, Doorbell, Runtime, OpEnd;
   UINTN I;
+  // Preserve the original snapshot if a caller retries without cleanup.
+  // Clearing the mailbox or snapshot here would lose rollback ownership.
+  if (mUsbChanged) return EFI_ALREADY_STARTED;
   MmioWrite32(LAUREL_USB_STATE_ADDRESS, 0);
   Status = gBS->LocateProtocol(&gLaurelPmicProtocolGuid, NULL, (VOID **)&mUsbPmic);
   if (EFI_ERROR(Status)) return Status;
-  Status = mUsbPmic->Read(2, 0x150B, &Typec);
-  if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, 0x1544, &Mode);
+  Status = mUsbPmic->Read(2, LAUREL_TYPEC_MISC_REG, &Typec);
+  if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, LAUREL_TYPEC_MODE_REG, &Mode);
+  if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, LAUREL_TYPEC_SOURCE_REG, &Source);
   if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, 0x1140, &Otg);
   if (EFI_ERROR(Status)) return Status;
-  Print(L"[USB] PMI632 TypeC=%02x rolecfg=%02x OTG=%02x\n", Typec, Mode, Otg);
+  Print(L"[USB] PMI632 TypeC=%02x rolecfg=%02x source=%02x OTG=%02x\n", Typec, Mode, Source, Otg);
   // CC attached + debounce done + local DFP/source mode. A PC/charger attached
   // as a source must be rejected before any host/PMIC configuration write.
-  if ((Typec & 0x49) != 0x49) {
+  if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source)) {
     Print(L"[USB] Attach an OTG peripheral; host preparation skipped.\n");
     return EFI_ACCESS_DENIED;
   }
@@ -100,10 +111,26 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   MicroSecondDelay(1000);
   Cap = MmioRead32(USB_BASE);
   Params = MmioRead32(USB_BASE + 4);
+  Slots = Params & 0xFF;
+  Intrs = (Params >> 8) & 0x7FF;
+  Ports = Params >> 24;
   Print(L"[USB] xHCI cap/version=%08x params=%08x\n", Cap, Params);
   if ((Cap & 0xFF) < 0x20 || (Cap & 0xFF) > 0x80 ||
       (Cap >> 16) < 0x100 || (Cap >> 16) > 0x120 ||
-      (Params >> 24) == 0 || (Params >> 24) > 16) {
+      Ports == 0 || Ports > 16 || Slots == 0 || Intrs == 0) {
+    Status = EFI_DEVICE_ERROR; goto Failed;
+  }
+  // Check that every advertised operational/doorbell/interrupter register fits
+  // the exact 0x8000 ACPI xHCI aperture before exposing it to Windows.
+  Doorbell = MmioRead32(USB_BASE + 0x14) & ~3U;
+  Runtime = MmioRead32(USB_BASE + 0x18) & ~0x1FU;
+  OpEnd = (Cap & 0xFF) + 0x400 + Ports * 0x10;
+  if (Doorbell < OpEnd || Runtime < OpEnd ||
+      Doorbell > 0x8000U - (Slots + 1) * 4 ||
+      Intrs > (0x8000U - 0x20) / 0x20 ||
+      Runtime > 0x8000U - 0x20 - Intrs * 0x20 ||
+      (Doorbell < Runtime + 0x20 + Intrs * 0x20 &&
+       Runtime < Doorbell + (Slots + 1) * 4)) {
     Status = EFI_DEVICE_ERROR; goto Failed;
   }
   Status = mUsbPmic->SetOtg(TRUE);
@@ -113,7 +140,10 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   Print(L"[USB] Host handoff prepared; Windows enumeration still unverified.\n");
   return EFI_SUCCESS;
 Failed:
-  LaurelUsbHostCleanup();
+  {
+    EFI_STATUS Cleanup = LaurelUsbHostCleanup();
+    if (EFI_ERROR(Cleanup)) return Cleanup;
+  }
   return Status;
 }
 #endif

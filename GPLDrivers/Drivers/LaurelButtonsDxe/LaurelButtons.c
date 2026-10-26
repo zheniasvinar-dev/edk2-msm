@@ -165,7 +165,7 @@ STATIC EFI_STATUS EFIAPI PmicRead(UINT8 Sid, UINT16 Address, UINT8 *Value) {
 }
 STATIC EFI_STATUS EFIAPI SetOtg(BOOLEAN Enable) {
   UINT16 Apid;
-  UINT8 Value, Check, Typec;
+  UINT8 Value, Check, Typec, Mode, Source;
   UINTN Channel, I;
   UINT32 Transaction;
   EFI_STATUS Status;
@@ -174,9 +174,11 @@ STATIC EFI_STATUS EFIAPI SetOtg(BOOLEAN Enable) {
   // Never source VBUS while attached as a sink to a PC/charger. Require a
   // debounced Type-C source/data-host attachment, as defined by smb5-reg.h.
   if (Enable) {
-    Status = PmicRead(2, 0x150B, &Typec);
+    Status = PmicRead(2, LAUREL_TYPEC_MISC_REG, &Typec);
+    if (!EFI_ERROR(Status)) Status = PmicRead(2, LAUREL_TYPEC_MODE_REG, &Mode);
+    if (!EFI_ERROR(Status)) Status = PmicRead(2, LAUREL_TYPEC_SOURCE_REG, &Source);
     if (EFI_ERROR(Status)) return Status;
-    if ((Typec & 0x49) != 0x49) return EFI_ACCESS_DENIED;
+    if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source)) return EFI_ACCESS_DENIED;
   }
   Old = gBS->RaiseTPL(TPL_NOTIFY);
   Status = FindApid(0x211, &Apid); // SID2 PMI632 DCDC@1100

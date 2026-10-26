@@ -14,11 +14,19 @@
 
 #if LAUREL_USB_ENABLE
 extern EFI_STATUS LaurelUsbHostPrepare(VOID);
-extern VOID LaurelUsbHostCleanup(VOID);
+extern EFI_STATUS LaurelUsbHostCleanup(VOID);
 STATIC boot_main *mOriginalUefiOption;
 STATIC int RunUsbOption(boot_config *Config) {
   int Result;
   bool Usb = confd_get_boolean_base(Config->key, "laurel_usb_host", false);
+  // Retry an earlier unconfirmed OTG disable before allowing another OS launch.
+  // A failed cleanup leaves the ACPI node hidden and must not be ignored.
+  EFI_STATUS Cleanup = LaurelUsbHostCleanup();
+  if (EFI_ERROR(Cleanup)) {
+    Print(L"[USB] Cleanup still incomplete: %r\n", Cleanup);
+    gBS->Stall(8000000);
+    return -1;
+  }
   if (Usb) {
     EFI_STATUS Status = LaurelUsbHostPrepare();
     if (EFI_ERROR(Status)) {
@@ -28,7 +36,14 @@ STATIC int RunUsbOption(boot_config *Config) {
     }
   }
   Result = mOriginalUefiOption(Config);
-  if (Usb) LaurelUsbHostCleanup();
+  if (Usb) {
+    Cleanup = LaurelUsbHostCleanup();
+    if (EFI_ERROR(Cleanup)) {
+      Print(L"[USB] Boot returned with incomplete USB cleanup: %r\n", Cleanup);
+      gBS->Stall(8000000);
+      return -1;
+    }
+  }
   return Result;
 }
 #endif
