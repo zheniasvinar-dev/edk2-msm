@@ -4,9 +4,15 @@
 #include <Library/PcdLib.h>
 #include <libfdt.h>
 #include <Library/PlatformMemoryMapLib.h>
+#if LAUREL_USB_ENABLE
+#define PORT_STATE_TYPE EfiACPIMemoryNVS
+#else
+#define PORT_STATE_TYPE BsData
+#endif
 static ARM_MEMORY_REGION_DESCRIPTOR_EX mMap[] = {
   {"DXE Heap",      0x80000000, 0x0FF70000, AddMem, SYS_MEM, SYS_MEM_CAP, Conv, WRITE_BACK},
-  {"Port State",    0x8FF70000, 0x00010000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
+  // ACPI _STA reads the host-ready word after ExitBootServices. Keep it NVS.
+  {"Port State",    0x8FF70000, 0x00010000, AddMem, SYS_MEM, SYS_MEM_CAP, PORT_STATE_TYPE, WRITE_BACK},
   {"CPU Vectors",   0x8FF80000, 0x00010000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
   {"PrePi Work",    0x8FF90000, 0x00030000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
   {"UEFI Stack",    0x8FFC0000, 0x00040000, AddMem, SYS_MEM, SYS_MEM_CAP, BsData, WRITE_BACK},
@@ -23,6 +29,12 @@ static ARM_MEMORY_REGION_DESCRIPTOR_EX mMap[] = {
   {"SPMI Core",0x01C40000,0x00002000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
   {"SPMI Config",0x01C0A000,0x00026000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
   {"SPMI Observer",0x03E00000,0x00100000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+#endif
+#if LAUREL_USB_ENABLE
+  {"SPMI Write",0x01E00000,0x02000000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+  {"GCC USB",0x01400000,0x001F0000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+  {"QUSB2 PHY",0x01613000,0x00001000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+  {"USB DWC3",0x04E00000,0x00100000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
 #endif
   // Upper RAM exists in the live ABL FDT and recovery iomem. Reserve the
   // union of downstream and upstream Mi A3 upper-memory carve-outs.

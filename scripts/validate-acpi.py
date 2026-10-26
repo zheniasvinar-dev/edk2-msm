@@ -4,7 +4,8 @@ from pathlib import Path
 import argparse
 import json
 import struct
-p=argparse.ArgumentParser(); p.add_argument('build',type=Path); args=p.parse_args()
+p=argparse.ArgumentParser(); p.add_argument('build',type=Path)
+p.add_argument('--expect-usb',action='store_true'); args=p.parse_args()
 tables={}
 for f in args.build.glob('FV/Ffs/*LaurelAcpiTables/*.raw'):
     b=f.read_bytes()
@@ -33,6 +34,16 @@ g=tables['GTDT']; timer_values=[struct.unpack_from('<I',g,off)[0] for off in (48
 assert timer_values==[17,18,19,16],timer_values
 f=tables['FACP']; assert struct.unpack_from('<I',f,112)[0] & (1<<20)
 assert struct.unpack_from('<H',f,129)[0] & 1
+usb=b'PNP0D10\0' in tables['DSDT']
+if args.expect_usb:
+    assert usb, 'USB experiment missing its compiled ACPI node'
+if usb:
+    # Compiled AML resources and ACPI NVS mailbox must match the board source.
+    assert struct.pack('<II',0x04e00000,0x8000) in tables['DSDT']
+    assert struct.pack('<I',287) in tables['DSDT']
+    assert struct.pack('<I',0x8ff70100) in tables['DSDT']
+    assert struct.pack('<I',0x58484349) in tables['DSDT']
 print(json.dumps({'tables':{name:len(b) for name,b in tables.items()},'MPIDR':cpus,
                   'GICD':hex(distributor[0][0]),'GICR':hex(redistributor[0][0]),
-                  'timer_GSIV':timer_values,'status':'HOST_VALIDATED_HARDWARE_UNTESTED'},indent=2))
+                  'timer_GSIV':timer_values,'usb_xhci_experiment':usb,
+                  'status':'HOST_VALIDATED_HARDWARE_UNTESTED'},indent=2))

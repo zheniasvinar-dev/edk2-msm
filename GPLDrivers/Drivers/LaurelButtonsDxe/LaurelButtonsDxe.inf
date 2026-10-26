@@ -11,6 +11,7 @@
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
+  Silicon/Qualcomm/sm6125/sm6125.dec
 [LibraryClasses]
   UefiDriverEntryPoint
   UefiBootServicesTableLib
@@ -22,6 +23,7 @@
 [Protocols]
   gEfiSimpleTextInProtocolGuid
   gEfiDevicePathProtocolGuid
+  gLaurelPmicProtocolGuid
 [Guids]
   gEfiEventExitBootServicesGuid
 [Depex]

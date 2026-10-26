@@ -6,9 +6,32 @@
 #include <Library/MemoryAllocationLib.h>
 #include <Library/PrintLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/UefiLib.h>
 #include <Protocol/SimpleFileSystem.h>
+#include <Protocol/LaurelPmic.h>
 #include "boot.h"
 #include "confd.h"
+
+#if LAUREL_USB_ENABLE
+extern EFI_STATUS LaurelUsbHostPrepare(VOID);
+extern VOID LaurelUsbHostCleanup(VOID);
+STATIC boot_main *mOriginalUefiOption;
+STATIC int RunUsbOption(boot_config *Config) {
+  int Result;
+  bool Usb = confd_get_boolean_base(Config->key, "laurel_usb_host", false);
+  if (Usb) {
+    EFI_STATUS Status = LaurelUsbHostPrepare();
+    if (EFI_ERROR(Status)) {
+      Print(L"[USB] Preparation stopped: %r\n", Status);
+      gBS->Stall(8000000);
+      return -1;
+    }
+  }
+  Result = mOriginalUefiOption(Config);
+  if (Usb) LaurelUsbHostCleanup();
+  return Result;
+}
+#endif
 
 STATIC VOID AddEntry(CHAR8 *Id, CHAR8 *Description, boot_mode Mode, CHAR8 *Icon) {
   boot_config Config = {.mode = Mode, .show = true, .enabled = true,
@@ -61,6 +84,10 @@ STATIC VOID AddFileEntry(CHAR8 *Id, CHAR8 *Description, CHAR8 *Icon,
 }
 
 VOID LaurelMenuDefaults(VOID) {
+#if LAUREL_USB_ENABLE
+  *(volatile UINT32 *)(UINTN)LAUREL_USB_STATE_ADDRESS = 0;
+  MemoryFence();
+#endif
   // First integration deliberately waits for input and cannot time out to an OS.
   // Disable unrestricted EFI probing: expose only known paths and builtins.
   confd_delete("boot.configs");
@@ -89,6 +116,18 @@ VOID LaurelMenuProfile(VOID) {
     L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi", NULL, 0);
   AddFileEntry("linux", "Linux diagnostic (RAM only)", "@bootitem-linux",
     L"\\EFI\\LaurelLinux\\legacy-initrd\\linux.efi", LinuxOptions, sizeof(LinuxOptions));
+#if LAUREL_USB_ENABLE
+  if (confd_get_type("boot.configs.winpe.extra.option") == TYPE_INTEGER) {
+    AddEntry("winpe-usb", "Windows PE USB host test", BOOT_UEFI_OPTION, "@bootitem-windows");
+    confd_set_integer("boot.configs.winpe-usb.extra.option",
+      confd_get_integer("boot.configs.winpe.extra.option", 0x10000));
+    confd_set_boolean("boot.configs.winpe-usb.extra.laurel_usb_host", true);
+    if (boot_main_func[BOOT_UEFI_OPTION] != RunUsbOption) {
+      mOriginalUefiOption = boot_main_func[BOOT_UEFI_OPTION];
+      boot_main_func[BOOT_UEFI_OPTION] = RunUsbOption;
+    }
+  }
+#endif
   // Do not advertise Android/recovery while boot_b holds this test firmware.
   // No slot metadata writes or boot-image chainloading are implemented here.
   confd_set_boolean("boot.configs.recovery.show", false);

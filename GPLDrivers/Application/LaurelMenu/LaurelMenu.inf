@@ -13,6 +13,7 @@
   MdeModulePkg/MdeModulePkg.dec
   ShellPkg/ShellPkg.dec
   SimpleInit.dec
+  Silicon/Qualcomm/sm6125/sm6125.dec
 [LibraryClasses]
   LuaLib
   DebugLib
@@ -21,12 +22,16 @@
   SimpleInitGUI
   UefiApplicationEntryPoint
   DevicePathLib
+  IoLib
+  TimerLib
 [Guids]
   gUefiShellFileGuid
 [Protocols]
   gEfiSimpleFileSystemProtocolGuid
+  gLaurelPmicProtocolGuid
 [Pcd]
   gSimpleInitTokenSpaceGuid.PcdLoggerdUseConsole
 [Sources]
   LaurelMenu.c
   Profile.c
+  UsbHost.c

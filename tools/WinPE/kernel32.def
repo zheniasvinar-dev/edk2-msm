@@ -1,0 +1,17 @@
+LIBRARY KERNEL32.dll
+EXPORTS
+  GetStdHandle
+  WriteFile
+  CreateFileW
+  CloseHandle
+  GetNativeSystemInfo
+  GlobalMemoryStatusEx
+  LoadLibraryW
+  GetProcAddress
+  Sleep
+  ExitProcess
+  GetNumberOfConsoleInputEvents
+  ReadConsoleInputW
+  CreateProcessW
+  GetExitCodeProcess
+  GetLastError

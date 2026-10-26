@@ -5,6 +5,7 @@
 #include <Uefi.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/SimpleTextIn.h>
+#include <Protocol/LaurelPmic.h>
 #include <Guid/EventGroup.h>
 #include <Library/BaseLib.h>
 #include <Library/DebugLib.h>
@@ -149,6 +150,64 @@ STATIC EFI_STATUS EFIAPI ReadKey(EFI_SIMPLE_TEXT_INPUT_PROTOCOL *This, EFI_INPUT
   return EFI_SUCCESS;
 }
 STATIC EFI_SIMPLE_TEXT_INPUT_PROTOCOL mInput = {Reset, ReadKey, NULL};
+#if LAUREL_USB_ENABLE
+STATIC EFI_STATUS EFIAPI PmicRead(UINT8 Sid, UINT16 Address, UINT8 *Value) {
+  UINT16 Apid;
+  EFI_TPL Old;
+  EFI_STATUS Status;
+  if (mStopped || Sid > 15 || Value == NULL) return EFI_INVALID_PARAMETER;
+  Old = gBS->RaiseTPL(TPL_NOTIFY);
+  Status = FindApid(((UINT16)Sid << 8) | (Address >> 8), &Apid);
+  if (!EFI_ERROR(Status)) Status = ReadByte(Apid, Address, Value);
+  gBS->RestoreTPL(Old);
+  return Status;
+}
+STATIC EFI_STATUS EFIAPI SetOtg(BOOLEAN Enable) {
+  UINT16 Apid;
+  UINT8 Value, Check, Typec;
+  UINTN Channel, I;
+  UINT32 Transaction;
+  EFI_STATUS Status;
+  EFI_TPL Old;
+  if (mStopped) return EFI_UNSUPPORTED;
+  // Never source VBUS while attached as a sink to a PC/charger. Require a
+  // debounced Type-C source/data-host attachment, as defined by smb5-reg.h.
+  if (Enable) {
+    Status = PmicRead(2, 0x150B, &Typec);
+    if (EFI_ERROR(Status)) return Status;
+    if ((Typec & 0x49) != 0x49) return EFI_ACCESS_DENIED;
+  }
+  Old = gBS->RaiseTPL(TPL_NOTIFY);
+  Status = FindApid(0x211, &Apid); // SID2 PMI632 DCDC@1100
+  if (EFI_ERROR(Status)) goto Done;
+  if ((MmioRead32(SPMI_CONFIG + 0x700 + 4 * Apid) & 7) != 0) {
+    Status = EFI_ACCESS_DENIED; goto Done;
+  }
+  Status = ReadByte(Apid, 0x1140, &Value);
+  if (EFI_ERROR(Status)) goto Done;
+  Value = (Value & ~1U) | (Enable ? 1 : 0);
+  Channel = 0x01E00000U + 0x10000U * Apid;
+  MmioWrite32(Channel + 0x10, Value);
+  MmioWrite32(Channel, 0x40U << 4); // EXT_WRITEL opcode0, one byte, offset0x40
+  Status = EFI_TIMEOUT;
+  for (I = 0; I < 1000; I++) {
+    Transaction = MmioRead32(Channel + 8);
+    if (Transaction & 1) {
+      Status = (Transaction & 0xE) ? EFI_DEVICE_ERROR : EFI_SUCCESS;
+      break;
+    }
+    MicroSecondDelay(1);
+  }
+  if (!EFI_ERROR(Status)) {
+    Status = ReadByte(Apid, 0x1140, &Check);
+    if (!EFI_ERROR(Status) && (Check & 1) != (Value & 1)) Status = EFI_DEVICE_ERROR;
+  }
+Done:
+  gBS->RestoreTPL(Old);
+  return Status;
+}
+STATIC LAUREL_PMIC_PROTOCOL mPmic = {PmicRead, SetOtg};
+#endif
 STATIC struct {
   VENDOR_DEVICE_PATH Vendor;
   EFI_DEVICE_PATH_PROTOCOL End;
@@ -183,7 +242,11 @@ EFI_STATUS EFIAPI LaurelButtonsEntry(EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemT
   Status = gBS->SetTimer(mTimer, TimerPeriodic, 200000); // 20ms; 60ms debounce
   if (EFI_ERROR(Status)) goto Fail;
   Status = gBS->InstallMultipleProtocolInterfaces(&Handle,
-    &gEfiSimpleTextInProtocolGuid, &mInput, &gEfiDevicePathProtocolGuid, &mPath, NULL);
+    &gEfiSimpleTextInProtocolGuid, &mInput, &gEfiDevicePathProtocolGuid, &mPath,
+#if LAUREL_USB_ENABLE
+    &gLaurelPmicProtocolGuid, &mPmic,
+#endif
+    NULL);
   if (!EFI_ERROR(Status)) return EFI_SUCCESS;
 Fail:
   if (mTimer != NULL) gBS->CloseEvent(mTimer);
