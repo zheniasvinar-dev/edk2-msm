@@ -13,7 +13,8 @@
 
 static UINT8 Typec, Mode, SourceType, Otg, Owner, Pending;
 static UINT8 UsbIn, OtgConfig, TypecOwner, RolePending;
-static UINT16 Offset[3];
+static UINT8 AttachState, Subtype;
+static UINT16 Offset[4];
 static unsigned RoleWrites, OtgWrites;
 static unsigned Writes, ReadCommands, Delays, Cases, MissingMap, FailRead;
 static UINT32 ReadStatus, WriteStatus;
@@ -35,12 +36,12 @@ UINT32 EFIAPI MmioRead32(UINTN Address) {
   if (Address>=0x01C40900 && Address<0x01C41100) {
     UINTN Apid=(Address-0x01C40900)/4;
     if (MissingMap==1 || (MissingMap==2 && Apid==7)) return 0;
-    return Apid==7?(0x211U<<8):Apid==9?(0x215U<<8):Apid==11?(0x213U<<8):0;
+    return Apid==7?(0x211U<<8):Apid==9?(0x215U<<8):Apid==11?(0x213U<<8):Apid==13?(0x201U<<8):0;
   }
   if (Address>=0x01C0A700 && Address<0x01C0AF00)
     return ((Address-0x01C0A700)/4)==7?Owner:((Address-0x01C0A700)/4)==9?TypecOwner:0;
   if (Address==0x01E70008 || Address==0x01E90008) return WriteStatus;
-  for (unsigned I=0;I<3;I++) {
+  for (unsigned I=0;I<4;I++) {
     UINTN Base=0x03E00000+0x80*(7+2*I);
     if (Address==Base+8) return FailRead==ReadCommands?3:ReadStatus;
     if (Address==Base+0x18) {
@@ -49,7 +50,9 @@ UINT32 EFIAPI MmioRead32(UINTN Address) {
         assert(Offset[I]==0x40);return BadReadback && Writes?(Otg^1U):Otg;
       }
       if (I==2) { assert(Offset[I]==0x10);return UsbIn; }
+      if (I==3) { assert(Offset[I]==5);return Subtype; }
       if (Offset[I]==0x0B) return Typec;
+      if (Offset[I]==9) return AttachState;
       if (Offset[I]==0x44) return Mode;
       assert(Offset[I]==8);return SourceType;
     }
@@ -58,7 +61,7 @@ UINT32 EFIAPI MmioRead32(UINTN Address) {
 }
 UINT32 EFIAPI MmioWrite32(UINTN Address,UINT32 Value) {
   assert(CurrentTpl==TPL_NOTIFY);
-  for (unsigned I=0;I<3;I++) if (Address==0x03E00000+0x80*(7+2*I)) {
+  for (unsigned I=0;I<4;I++) if (Address==0x03E00000+0x80*(7+2*I)) {
     assert((Value & 0xF8000000U)==(1U<<27));
     assert((Value&0xF)==0);Offset[I]=(UINT16)((Value>>4)&0xFF);
     ReadCommands++;return Value;
@@ -84,11 +87,12 @@ static void ResetState(void) {
   Writes=ReadCommands=Delays=MissingMap=FailRead=0;
   CurrentTpl=TPL_APPLICATION;ReadStatus=WriteStatus=1;BadReadback=FALSE;mStopped=FALSE;
   UsbIn=OtgConfig=TypecOwner=RolePending=0;RoleWrites=OtgWrites=0;
+  AttachState=0x20;Subtype=0x25;
 }
 static void TypecMatrix(void) {
   for (unsigned V=0;V<256;V++) {
     ResetState();Typec=(UINT8)V;
-    BOOLEAN Ready=(V&0x49)==0x49 && !(V&0x90);
+    BOOLEAN Ready=(V&0x50)==0x40;
     EFI_STATUS Status=SetOtg(TRUE);
     if (Ready) assert(Status==EFI_SUCCESS && Writes==2 && Otg==0xA1);
     else assert(EFI_ERROR(Status) && !Writes && Otg==0xA0);
@@ -107,6 +111,17 @@ static void TypecMatrix(void) {
     else assert(Status==EFI_SUCCESS && Otg==0xA1);
     Cases++;
   }
+  for (unsigned V=0;V<256;V++) {
+    ResetState();AttachState=(UINT8)V;
+    EFI_STATUS Status=SetOtg(TRUE);
+    if (V&0x20) assert(Status==EFI_SUCCESS && OtgWrites==1);
+    else assert(Status==EFI_ACCESS_DENIED && !Writes);
+    Cases++;
+  }
+  ResetState();Subtype=0x24;assert(SetOtg(TRUE)==EFI_ACCESS_DENIED && !Writes);Cases++;
+  ResetState();UsbIn=0x10;assert(SetOtg(TRUE)==EFI_ACCESS_DENIED && !Writes);Cases++;
+  ResetState();UsbIn=8;assert(SetOtg(TRUE)==EFI_ACCESS_DENIED && !Writes);Cases++;
+  ResetState();OtgConfig=2;assert(SetOtg(TRUE)==EFI_ACCESS_DENIED && !Writes);Cases++;
 }
 static void OwnerMatrix(void) {
   for (unsigned V=0;V<8;V++) {
@@ -127,11 +142,11 @@ static void ErrorMatrix(void) {
     assert(V==1?Status==EFI_SUCCESS:EFI_ERROR(Status));
     assert(CurrentTpl==TPL_APPLICATION && Delays<=1000);Cases++;
   }
-  for (unsigned I=1;I<=5;I++) {
+  for (unsigned I=1;I<=9;I++) {
     ResetState();FailRead=I;
     assert(SetOtg(TRUE)==EFI_DEVICE_ERROR);
     assert(CurrentTpl==TPL_APPLICATION);
-    if (I<5) assert(!Writes);
+    if (I<9) assert(!Writes);
     Cases++;
   }
   ResetState();ReadStatus=0;
@@ -156,7 +171,7 @@ static void DisableMatrix(void) {
 static void DrpMatrix(void) {
   ResetState();Mode=0xE2;Typec=0x82;SourceType=0;
   assert(SetDrp(TRUE)==EFI_SUCCESS && Mode==0xE0 && RoleWrites==1 && !OtgWrites);
-  assert(SetOtg(TRUE)==EFI_ACCESS_DENIED && !OtgWrites); // water/source guards remain active
+  assert(SetOtg(TRUE)==EFI_ACCESS_DENIED && !OtgWrites); // unattached/non-source guard remains active
   assert(SetDrp(FALSE)==EFI_SUCCESS && Mode==0xE2 && RoleWrites==2 && !OtgWrites);Cases++;
   for (unsigned I=0;I<6;I++) {
     ResetState();Mode=2;Typec=0x82;
@@ -166,10 +181,12 @@ static void DrpMatrix(void) {
   }
   ResetState();Mode=2;Typec=0x82;TypecOwner=3;
   assert(SetDrp(TRUE)==EFI_ACCESS_DENIED && !Writes && CurrentTpl==TPL_APPLICATION);Cases++;
-  for (unsigned I=1;I<=7;I++) {
+  ResetState();Mode=2;Subtype=0x24;
+  assert(SetDrp(TRUE)==EFI_UNSUPPORTED && !Writes);Cases++;
+  for (unsigned I=1;I<=8;I++) {
     ResetState();Mode=2;Typec=0x82;FailRead=I;
     assert(SetDrp(TRUE)==EFI_DEVICE_ERROR && CurrentTpl==TPL_APPLICATION);
-    if (I<7) assert(!Writes);
+    if (I<8) assert(!Writes);
     Cases++;
   }
   ResetState();Mode=2;Typec=0x82;WriteStatus=0;

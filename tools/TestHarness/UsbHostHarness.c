@@ -24,6 +24,7 @@ static REG Regs[] = {
   {LAUREL_USB_STATE_ADDRESS,0}
 };
 static UINT8 Typec, Mode, SourceType, Otg;
+static UINT8 AttachState, Subtype;
 static unsigned Reads, ControllerReads, Writes, Enables, Disables, PmicReads;
 static unsigned FailRead, FailEnable, FailDisable, Cases;
 static unsigned CacheCleans, Fences;
@@ -58,6 +59,8 @@ static EFI_STATUS EFIAPI ReadPmic(UINT8 Sid,UINT16 Address,UINT8 *Value) {
     case 0x1544:*Value=Mode;break;
     case 0x1508:*Value=SourceType;break;
     case 0x1140:*Value=Otg;break;
+    case 0x1509:*Value=AttachState;break;
+    case 0x0105:*Value=Subtype;break;
     case 0x1310:case 0x1153:*Value=0;break;
     default:assert(0);
   }
@@ -71,7 +74,7 @@ static EFI_STATUS EFIAPI OtgPmic(BOOLEAN On) {
 static EFI_STATUS EFIAPI DrpPmic(BOOLEAN Enable) {
   if (Enable) {
     DrpEnables++;if (DrpFails) return EFI_ACCESS_DENIED;
-    Mode=0;if (DrpAttach) { Typec=0x49;SourceType=8; }
+    Mode=0;if (DrpAttach) { Typec=0xC0;SourceType=4;AttachState=0x20; }
   } else {
     DrpRestores++;if (DrpRestoreFails) return EFI_DEVICE_ERROR;
     Mode=2;
@@ -90,6 +93,7 @@ EFI_GUID gLaurelPmicProtocolGuid={0};
 
 static void ResetState(void) {
   Typec=0x49;Mode=0;SourceType=8;Otg=0;
+  AttachState=0x20;Subtype=0x25;
   Reads=ControllerReads=Writes=Enables=Disables=PmicReads=0;
   FailRead=FailEnable=FailDisable=0;LocateStatus=EFI_SUCCESS;
   CacheCleans=Fences=0;
@@ -129,7 +133,7 @@ static void Repeated(void) {
 static void TypecMatrix(void) {
   for (unsigned V=0;V<256;V++) {
     ResetState();Typec=(UINT8)V;
-    BOOLEAN Ready=(V&0x49)==0x49 && (V&0x90)==0;
+    BOOLEAN Ready=(V&0x50)==0x40;
     EFI_STATUS Status=LaurelUsbHostPrepare();
     if (!Ready) {
       assert(EFI_ERROR(Status));assert(!Writes && !Enables && !ControllerReads);
@@ -150,11 +154,20 @@ static void TypecMatrix(void) {
     else { assert(Status==EFI_SUCCESS);LaurelUsbHostCleanup();Restored(); }
     Cases++;
   }
+  for (unsigned V=0;V<256;V++) {
+    ResetState();AttachState=(UINT8)V;
+    EFI_STATUS Status=LaurelUsbHostPrepare();
+    if (V&0x20) { assert(Status==EFI_SUCCESS);LaurelUsbHostCleanup();Restored(); }
+    else assert(Status==EFI_ACCESS_DENIED && !Writes && !ControllerReads && !Enables);
+    Cases++;
+  }
+  ResetState();Subtype=0x24;
+  assert(LaurelUsbHostPrepare()==EFI_UNSUPPORTED && !Writes && !ControllerReads && !Enables);Cases++;
 }
 static void FailureMatrix(void) {
   ResetState();LocateStatus=EFI_NOT_FOUND;
   assert(LaurelUsbHostPrepare()==EFI_NOT_FOUND && !Writes && !Reads);Cases++;
-  for (unsigned I=1;I<=4;I++) {
+  for (unsigned I=1;I<=6;I++) {
     ResetState();FailRead=I;
     assert(LaurelUsbHostPrepare()==EFI_DEVICE_ERROR && !Writes && !Enables);Cases++;
   }

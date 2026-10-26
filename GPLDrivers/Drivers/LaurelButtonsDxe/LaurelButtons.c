@@ -165,20 +165,25 @@ STATIC EFI_STATUS EFIAPI PmicRead(UINT8 Sid, UINT16 Address, UINT8 *Value) {
 }
 STATIC EFI_STATUS EFIAPI SetOtg(BOOLEAN Enable) {
   UINT16 Apid;
-  UINT8 Value, Check, Typec, Mode, Source;
+  UINT8 Value, Check, Typec, Mode, Source, State, Subtype, UsbIn, Config;
   UINTN Channel, I;
   UINT32 Transaction;
   EFI_STATUS Status;
   EFI_TPL Old;
   if (mStopped) return EFI_UNSUPPORTED;
   // Never source VBUS while attached as a sink to a PC/charger. Require a
-  // debounced Type-C source/data-host attachment, as defined by smb5-reg.h.
+  // PMI632 attached/source state, as used by its downstream attach handler.
   if (Enable) {
-    Status = PmicRead(2, LAUREL_TYPEC_MISC_REG, &Typec);
+    Status = PmicRead(2, LAUREL_PMIC_SUBTYPE_REG, &Subtype);
+    if (!EFI_ERROR(Status)) Status = PmicRead(2, LAUREL_TYPEC_STATE_REG, &State);
+    if (!EFI_ERROR(Status)) Status = PmicRead(2, LAUREL_TYPEC_MISC_REG, &Typec);
     if (!EFI_ERROR(Status)) Status = PmicRead(2, LAUREL_TYPEC_MODE_REG, &Mode);
     if (!EFI_ERROR(Status)) Status = PmicRead(2, LAUREL_TYPEC_SOURCE_REG, &Source);
+    if (!EFI_ERROR(Status)) Status = PmicRead(2, 0x1310, &UsbIn);
+    if (!EFI_ERROR(Status)) Status = PmicRead(2, 0x1153, &Config);
     if (EFI_ERROR(Status)) return Status;
-    if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source)) return EFI_ACCESS_DENIED;
+    if (Subtype != LAUREL_PMI632_SUBTYPE || (UsbIn & 0x18) != 0 || (Config & 2) != 0 ||
+        !LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source, State)) return EFI_ACCESS_DENIED;
   }
   Old = gBS->RaiseTPL(TPL_NOTIFY);
   Status = FindApid(0x211, &Apid); // SID2 PMI632 DCDC@1100
@@ -210,7 +215,7 @@ Done:
   return Status;
 }
 STATIC EFI_STATUS EFIAPI SetDrp(BOOLEAN Enable) {
-  UINT8 Otg, Config, UsbIn, Misc, Mode, Check, Desired;
+  UINT8 Otg, Config, UsbIn, Misc, Mode, Check, Desired, Subtype;
   UINT16 Apid;
   UINTN Channel, I;
   UINT32 Transaction;
@@ -218,8 +223,10 @@ STATIC EFI_STATUS EFIAPI SetDrp(BOOLEAN Enable) {
   EFI_STATUS Status;
   if (mStopped) return EFI_UNSUPPORTED;
   // Same PMI632 registers/masks used by Mi A3's smblib_set_prop_typec_power_role.
-  // Negotiation may clear a floating-cable water indication; SetOtg still
-  // requires that indication to clear before any software VBUS enable.
+  // Restrict this operation to the physically enrolled PMIC family.
+  Status = PmicRead(2, LAUREL_PMIC_SUBTYPE_REG, &Subtype);
+  if (EFI_ERROR(Status)) return Status;
+  if (Subtype != LAUREL_PMI632_SUBTYPE) return EFI_UNSUPPORTED;
   Status = PmicRead(2, 0x1140, &Otg);
   if (!EFI_ERROR(Status)) Status = PmicRead(2, 0x1153, &Config);
   if (!EFI_ERROR(Status)) Status = PmicRead(2, 0x1310, &UsbIn);

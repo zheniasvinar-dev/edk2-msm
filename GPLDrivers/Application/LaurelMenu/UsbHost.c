@@ -61,7 +61,7 @@ EFI_STATUS LaurelUsbHostCleanup(VOID) {
 
 EFI_STATUS LaurelUsbHostPrepare(VOID) {
   EFI_STATUS Status;
-  UINT8 Typec, Mode, Source, Otg;
+  UINT8 Typec, Mode, Source, Otg, State, Subtype;
   UINT32 Master, Sleep, Utmi, SysAxi, CfgAxi, PhyAhb, Gdsc, Id, Phy, Gctl, Dctl, Cap, Params;
   UINT32 Slots, Intrs, Ports, Doorbell, Runtime, OpEnd;
   UINTN I;
@@ -75,9 +75,13 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, LAUREL_TYPEC_MODE_REG, &Mode);
   if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, LAUREL_TYPEC_SOURCE_REG, &Source);
   if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, 0x1140, &Otg);
+  if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, LAUREL_PMIC_SUBTYPE_REG, &Subtype);
+  if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, LAUREL_TYPEC_STATE_REG, &State);
   if (EFI_ERROR(Status)) return Status;
   Print(L"[USB] PMI632 TypeC=%02x rolecfg=%02x source=%02x OTG=%02x\n", Typec, Mode, Source, Otg);
-  if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source) &&
+  Print(L"[USB] PMIC subtype=%02x attach-state=%02x\n", Subtype, State);
+  if (Subtype != LAUREL_PMI632_SUBTYPE) return EFI_UNSUPPORTED;
+  if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source, State) &&
       (Mode & 0x1F) == 2 && (Typec & 1) == 0 && (Otg & 1) == 0) {
     UINT8 UsbIn, Config;
     Status = mUsbPmic->Read(2, 0x1310, &UsbIn);
@@ -93,18 +97,19 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
       Status = mUsbPmic->Read(2, LAUREL_TYPEC_MISC_REG, &Typec);
       if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, LAUREL_TYPEC_MODE_REG, &Mode);
       if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, LAUREL_TYPEC_SOURCE_REG, &Source);
+      if (!EFI_ERROR(Status)) Status = mUsbPmic->Read(2, LAUREL_TYPEC_STATE_REG, &State);
       if (EFI_ERROR(Status)) goto Failed;
-      if (LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source)) break;
+      if (LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source, State)) break;
     }
-    Print(L"[USB] After DRP: TypeC=%02x rolecfg=%02x source=%02x\n", Typec, Mode, Source);
-    if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source)) {
+    Print(L"[USB] After DRP: TypeC=%02x rolecfg=%02x source=%02x state=%02x\n", Typec, Mode, Source, State);
+    if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source, State)) {
       Print(L"[USB] Source/fault checks not ready; no VBUS enable requested.\n");
       Status = EFI_NOT_READY; goto Failed;
     }
   }
-  // CC attached + debounce done + local DFP/source mode. A PC/charger attached
+  // PMI632 state-machine attachment + local DFP/source. A PC/charger attached
   // as a source must be rejected before any host/PMIC configuration write.
-  if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source)) {
+  if (!LAUREL_TYPEC_SOURCE_READY(Typec, Mode, Source, State)) {
     Print(L"[USB] Attach an OTG peripheral; host preparation skipped.\n");
     return EFI_ACCESS_DENIED;
   }
