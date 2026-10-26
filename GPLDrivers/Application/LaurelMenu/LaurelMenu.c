@@ -39,12 +39,15 @@ static void show_bootmenu(void*d __attribute__((unused))){
 static int post_main(){
 	int r;
 	logger_set_console(PcdGetBool(PcdLoggerdUseConsole));
+	DEBUG((DEBUG_ERROR,"[LAUREL MENU] CONFIG INIT\n"));
 	confd_init();
 	LaurelMenuDefaults();
 	logger_init();
 	tlog_notice("initialize simple-init");
 	tlog_debug("simple init main entry point at %p",&UefiMain);
+	DEBUG((DEBUG_ERROR,"[LAUREL MENU] GUI PRE INIT\n"));
 	if((r=gui_pre_init())!=0)return r;
+	DEBUG((DEBUG_ERROR,"[LAUREL MENU] GUI SCREEN INIT\n"));
 	if((r=gui_screen_init())!=0)return r;
 	gui_splash_draw();
 	lv_task_handler();
@@ -80,6 +83,7 @@ static int post_main(){
 
 // simple-init uefi entry point
 EFI_STATUS EFIAPI UefiMain(IN EFI_HANDLE ih,IN EFI_SYSTEM_TABLE*st){
+	DEBUG((DEBUG_ERROR,"[LAUREL MENU] APPLICATION ENTRY\n"));
 	gBS->SetWatchdogTimer(0,0,0,NULL);
 	REPORT_STATUS_CODE(EFI_PROGRESS_CODE,(EFI_SOFTWARE_DXE_BS_DRIVER|EFI_SW_PC_USER_SETUP));
 
