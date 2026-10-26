@@ -22,12 +22,97 @@
 #define GCC_SYS_AXI 0x0141A080U
 #define GCC_CFG_AXI 0x0141A084U
 #define GCC_PHY_AHB 0x0141D008U
+#define GCC_MASTER_CMD 0x0141A01CU
+#define GCC_MASTER_CFG 0x0141A020U
 #define USB_GDSC 0x0141A004U
 #define QUSB_POWER 0x016130B4U
 STATIC LAUREL_PMIC_PROTOCOL *mUsbPmic;
 STATIC UINT32 mSavedGctl, mSavedPhycfg, mSavedDctl;
 STATIC BOOLEAN mUsbChanged, mOtgWasOn;
 STATIC BOOLEAN mTypecChanged;
+STATIC UINT32 mClockChanges, mSavedPhyEnable, mSavedMasterEnable, mSavedRootEnable;
+
+STATIC EFI_STATUS RestoreClockBit(UINTN Address, UINT32 Mask, UINT32 Saved) {
+  UINT32 Value = MmioRead32(Address);
+  // Restore only the owned control bit, never replay read-only status fields.
+  MmioWrite32(Address, (Value & ~Mask) | Saved);
+  return (MmioRead32(Address) & Mask) == Saved ? EFI_SUCCESS : EFI_DEVICE_ERROR;
+}
+
+STATIC EFI_STATUS RestoreUsbClocks(VOID) {
+  EFI_STATUS Status;
+  if ((mClockChanges & 4) != 0) {
+    Status = RestoreClockBit(GCC_MASTER, 1, mSavedMasterEnable);
+    if (EFI_ERROR(Status)) return Status;
+    mClockChanges &= ~4U;
+  }
+  if ((mClockChanges & 2) != 0) {
+    Status = RestoreClockBit(GCC_MASTER_CMD, 2, mSavedRootEnable);
+    if (EFI_ERROR(Status)) return Status;
+    mClockChanges &= ~2U;
+  }
+  if ((mClockChanges & 1) != 0) {
+    Status = RestoreClockBit(GCC_PHY_AHB, 1, mSavedPhyEnable);
+    if (EFI_ERROR(Status)) return Status;
+    mClockChanges &= ~1U;
+  }
+  return EFI_SUCCESS;
+}
+
+STATIC EFI_STATUS PrepareUsbClocks(UINT32 Master, UINT32 PhyAhb) {
+  UINT32 Command, Config, Parent, Value;
+  UINTN I;
+  EFI_STATUS Status;
+  if ((Master & 0x80000001U) == 1 && (PhyAhb & 0x80000001U) == 1)
+    return EFI_SUCCESS;
+  Command = MmioRead32(GCC_MASTER_CMD);
+  Config = MmioRead32(GCC_MASTER_CFG);
+  Print(L"[USB] Master RCGR cmd=%08x cfg=%08x\n", Command, Config);
+  Parent = (Config >> 8) & 7;
+  // Only force the existing known parent. No PLL, mux, divider, voltage,
+  // frequency or CFG/UPDATE writes: clk-rcg2.c CMD_ROOT_EN is bit1.
+  if ((Command & 0xF1) != 0 || Parent > 2 || (Config & 0x3000) != 0 ||
+      Master == MAX_UINT32 || PhyAhb == MAX_UINT32) return EFI_NOT_READY;
+  mSavedPhyEnable = PhyAhb & 1;
+  mSavedMasterEnable = Master & 1;
+  mSavedRootEnable = Command & 2;
+  if ((PhyAhb & 1) == 0) {
+    mClockChanges |= 1;
+    Status = RestoreClockBit(GCC_PHY_AHB, 1, 1);
+    if (EFI_ERROR(Status)) return Status;
+  }
+  for (I = 0; I < 500; I++) {
+    if ((MmioRead32(GCC_PHY_AHB) & 0x80000001U) == 1) break;
+    MicroSecondDelay(1);
+  }
+  if (I == 500) return EFI_TIMEOUT;
+  if ((Master & 0x80000001U) != 1) {
+    if ((Command & 2) == 0) {
+      mClockChanges |= 2;
+      Status = RestoreClockBit(GCC_MASTER_CMD, 2, 2);
+      if (EFI_ERROR(Status)) return Status;
+    }
+    for (I = 0; I < 500; I++) {
+      if ((MmioRead32(GCC_MASTER_CMD) & 0x80000000U) == 0) break;
+      MicroSecondDelay(1);
+    }
+    if (I == 500) return EFI_TIMEOUT;
+    if ((Master & 1) == 0) {
+      mClockChanges |= 4;
+      Status = RestoreClockBit(GCC_MASTER, 1, 1);
+      if (EFI_ERROR(Status)) return Status;
+    }
+    for (I = 0; I < 500; I++) {
+      if ((MmioRead32(GCC_MASTER) & 0x80000001U) == 1) break;
+      MicroSecondDelay(1);
+    }
+    if (I == 500) return EFI_TIMEOUT;
+  }
+  Value = MmioRead32(GCC_MASTER);
+  Print(L"[USB] Clocks after enable: master=%08x PHY AHB=%08x root=%08x\n",
+    Value, MmioRead32(GCC_PHY_AHB), MmioRead32(GCC_MASTER_CMD));
+  return EFI_SUCCESS;
+}
 
 STATIC VOID PublishUsbState(UINT32 Value) {
   MmioWrite32(LAUREL_USB_STATE_ADDRESS, Value);
@@ -51,6 +136,10 @@ EFI_STATUS LaurelUsbHostCleanup(VOID) {
       Print(L"[USB] OTG disable unconfirmed: %r; cleanup retry required.\n", Status);
     } else mUsbChanged = FALSE;
   }
+  if (!EFI_ERROR(Status)) {
+    Status = RestoreUsbClocks();
+    if (EFI_ERROR(Status)) Print(L"[USB] Clock restore unconfirmed: %r\n", Status);
+  }
   if (!EFI_ERROR(Status) && mTypecChanged) {
     Status = mUsbPmic->SetDrp(FALSE);
     if (!EFI_ERROR(Status)) mTypecChanged = FALSE;
@@ -67,7 +156,7 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   UINTN I;
   // Preserve the original snapshot if a caller retries without cleanup.
   // Clearing the mailbox or snapshot here would lose rollback ownership.
-  if (mUsbChanged || mTypecChanged) return EFI_ALREADY_STARTED;
+  if (mUsbChanged || mTypecChanged || mClockChanges != 0) return EFI_ALREADY_STARTED;
   PublishUsbState(0);
   Status = gBS->LocateProtocol(&gLaurelPmicProtocolGuid, NULL, (VOID **)&mUsbPmic);
   if (EFI_ERROR(Status)) return Status;
@@ -122,13 +211,16 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   Gdsc = MmioRead32(USB_GDSC);
   Print(L"[USB] GCC master=%08x sleep=%08x utmi=%08x\n", Master, Sleep, Utmi);
   Print(L"[USB] AXI sys=%08x cfg=%08x PHY AHB=%08x GDSC=%08x\n", SysAxi, CfgAxi, PhyAhb, Gdsc);
-  if ((Master & 0x80000001U) != 1 || (Sleep & 0x80000001U) != 1 ||
+  if ((Sleep & 0x80000001U) != 1 ||
       (Utmi & 0x80000001U) != 1 || (SysAxi & 0x80000001U) != 1 ||
-      (CfgAxi & 0x80000001U) != 1 || (PhyAhb & 0x80000001U) != 1 ||
+      (CfgAxi & 0x80000001U) != 1 ||
       (Gdsc & 0x80000001U) != 0x80000000U) {
     Print(L"[USB] Inherited clocks are not ready; cold init still required.\n");
     Status = EFI_NOT_READY; goto Failed;
   }
+  Status = PrepareUsbClocks(Master, PhyAhb);
+  Print(L"[USB] Clock preparation: %r\n", Status);
+  if (EFI_ERROR(Status)) goto Failed;
   Id = MmioRead32(USB_ID);
   Phy = MmioRead32(QUSB_POWER);
   Gctl = MmioRead32(USB_GCTL);

@@ -25,6 +25,9 @@ class UsbHostTests(unittest.TestCase):
     def test_drp_transition_and_restore(self):
         self.assertIn("HARNESS PASS", run_harness(self.executable, "drp"))
 
+    def test_clock_enable_timeouts_and_retryable_restore(self):
+        self.assertIn("HARNESS PASS", run_harness(self.executable, "clocks"))
+
     def test_failures(self):
         self.assertIn("HARNESS PASS", run_harness(self.executable, "failures"))
 
