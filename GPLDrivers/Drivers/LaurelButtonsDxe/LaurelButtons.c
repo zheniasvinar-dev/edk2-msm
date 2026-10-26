@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Observer transactions follow the GPLv2 Linux Qualcomm SPMI arbiter driver
 // (Linux Foundation, 2012-2018). See README.md for exact source/evidence.
-// Never writes a PMIC register, interrupt mask, ownership or reset setting.
+// Default input mode never writes PMIC settings. The opt-in USB experiment
+// exposes one restricted, checked OTG-enable operation. No reset/IRQ changes.
 #include <Uefi.h>
 #include <Protocol/DevicePath.h>
 #include <Protocol/SimpleTextIn.h>

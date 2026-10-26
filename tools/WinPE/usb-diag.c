@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Unattended ARM64 WinPE inventory. No driver installation or disk writes
-// except a log on WinPE's own volatile X: RAM disk. No typed text is recorded.
+// ARM64 WinPE inventory, with standard Wpeinit Plug and Play initialization.
+// This app writes only its log on volatile X:. No typed text is recorded.
 #define UNICODE
 #define _UNICODE
 #define _WIN32_WINNT 0x0A00

@@ -15,8 +15,11 @@ Sources at selurvedu/msm-4.14_kernel_xiaomi_laurel_sprout commit
 - Actual captured recovery dmesg: arbiter v5 revision0x50010000.
 - Live FDT: core=0x1c40000, cnfg=0x1c0a000, observer=0x3e00000, EE0.
 
-Only observer READ commands are issued. PMIC configuration, interrupt masks,
-GPIO mode/pull, reset timers and power rails are inherited and never written.
+Default GUI builds issue only observer READ commands. Interrupt masks, GPIO
+mode/pull, reset timers and power rails are inherited. `--usb-experiment` also
+exposes the restricted LaurelPmic protocol: it may change PMI632 SID2 register
+0x1140 bit0, after Type-C source/attachment/debounce and EE ownership checks,
+with bounded status polling and readback. There is no general PMIC-write API.
 Unknown revision, absent PPID, denied read or timeout rejects/stops input.
 The driver requires all keys to be released before arming and emits one event
 per debounced press. VolumeUp/Down -> scan Up/Down; Power -> Enter.
