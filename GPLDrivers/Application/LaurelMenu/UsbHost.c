@@ -4,6 +4,7 @@
 #include <Uefi.h>
 #include <Protocol/LaurelPmic.h>
 #include <Library/BaseLib.h>
+#include <Library/CacheMaintenanceLib.h>
 #include <Library/IoLib.h>
 #include <Library/TimerLib.h>
 #include <Library/UefiBootServicesTableLib.h>
@@ -27,9 +28,17 @@ STATIC LAUREL_PMIC_PROTOCOL *mUsbPmic;
 STATIC UINT32 mSavedGctl, mSavedPhycfg, mSavedDctl;
 STATIC BOOLEAN mUsbChanged, mOtgWasOn;
 
+STATIC VOID PublishUsbState(UINT32 Value) {
+  MmioWrite32(LAUREL_USB_STATE_ADDRESS, Value);
+  // This NVS mailbox is WB-mapped by firmware and read through an ACPI System
+  // Memory region by Windows. Publish the word to PoC before the OS handoff.
+  WriteBackDataCacheRange((VOID *)(UINTN)LAUREL_USB_STATE_ADDRESS, sizeof(UINT32));
+  MemoryFence();
+}
+
 EFI_STATUS LaurelUsbHostCleanup(VOID) {
   EFI_STATUS Status = EFI_SUCCESS;
-  MmioWrite32(LAUREL_USB_STATE_ADDRESS, 0);
+  PublishUsbState(0);
   if (mUsbChanged) {
     if (!mOtgWasOn && mUsbPmic != NULL) Status = mUsbPmic->SetOtg(FALSE);
     MmioWrite32(USB_GCTL, mSavedGctl);
@@ -53,7 +62,7 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   // Preserve the original snapshot if a caller retries without cleanup.
   // Clearing the mailbox or snapshot here would lose rollback ownership.
   if (mUsbChanged) return EFI_ALREADY_STARTED;
-  MmioWrite32(LAUREL_USB_STATE_ADDRESS, 0);
+  PublishUsbState(0);
   Status = gBS->LocateProtocol(&gLaurelPmicProtocolGuid, NULL, (VOID **)&mUsbPmic);
   if (EFI_ERROR(Status)) return Status;
   Status = mUsbPmic->Read(2, LAUREL_TYPEC_MISC_REG, &Typec);
@@ -136,7 +145,7 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   Status = mUsbPmic->SetOtg(TRUE);
   if (EFI_ERROR(Status)) goto Failed;
   // ACPI remains hidden until mode, capabilities and PMIC readback all pass.
-  MmioWrite32(LAUREL_USB_STATE_ADDRESS, LAUREL_USB_READY);
+  PublishUsbState(LAUREL_USB_READY);
   Print(L"[USB] Host handoff prepared; Windows enumeration still unverified.\n");
   return EFI_SUCCESS;
 Failed:

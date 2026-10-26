@@ -8,6 +8,7 @@
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiLib.h>
 #include <Protocol/SimpleFileSystem.h>
+#include <Protocol/SimpleTextIn.h>
 #include <Protocol/LaurelPmic.h>
 #include "boot.h"
 #include "confd.h"
@@ -16,9 +17,53 @@
 extern EFI_STATUS LaurelUsbHostPrepare(VOID);
 extern EFI_STATUS LaurelUsbHostCleanup(VOID);
 STATIC boot_main *mOriginalUefiOption;
+STATIC int RunUsbDiagnostic(VOID) {
+  EFI_HANDLE *Handles = NULL;
+  EFI_SIMPLE_TEXT_INPUT_PROTOCOL *Input;
+  EFI_INPUT_KEY Key;
+  UINTN Count = 0, I;
+  EFI_STATUS Status;
+  Print(L"[USB DIAGNOSTIC ONLY - WINDOWS WILL NOT START]\n");
+  Status = LaurelUsbHostCleanup();
+  if (!EFI_ERROR(Status)) Status = LaurelUsbHostPrepare();
+  Print(L"[USB] Final preparation status: %r\n", Status);
+  Print(L"[USB] Keep this screen for diagnostics.\n");
+  Print(L"[USB] Power/Enter or both volume buttons returns to the menu.\n");
+  Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiSimpleTextInProtocolGuid,
+                                  NULL, &Count, &Handles);
+  if (EFI_ERROR(Status) || Count == 0) {
+    if (Handles != NULL) FreePool(Handles);
+    gBS->Stall(30000000);
+    LaurelUsbHostCleanup();
+    return -1;
+  }
+  // Discard the Enter used to launch this entry, including buffered copies in
+  // console splitters. The board input driver re-arms only after key release.
+  for (I = 0; I < Count; I++) {
+    if (!EFI_ERROR(gBS->HandleProtocol(Handles[I], &gEfiSimpleTextInProtocolGuid,
+                                      (VOID **)&Input)) && Input->Reset != NULL)
+      Input->Reset(Input, FALSE);
+  }
+  for (;;) {
+    for (I = 0; I < Count; I++) {
+      if (EFI_ERROR(gBS->HandleProtocol(Handles[I], &gEfiSimpleTextInProtocolGuid,
+                                        (VOID **)&Input))) continue;
+      if (EFI_ERROR(Input->ReadKeyStroke(Input, &Key))) continue;
+      if (Key.UnicodeChar == CHAR_CARRIAGE_RETURN || Key.ScanCode == SCAN_ESC) {
+        FreePool(Handles);
+        Status = LaurelUsbHostCleanup();
+        return EFI_ERROR(Status) ? -1 : 0;
+      }
+    }
+    gBS->Stall(20000);
+  }
+}
 STATIC int RunUsbOption(boot_config *Config) {
   int Result;
-  bool Usb = confd_get_boolean_base(Config->key, "laurel_usb_host", false);
+  if (strcmp(Config->ident, "usb-diagnostics") == 0) return RunUsbDiagnostic();
+  bool Usb = strcmp(Config->ident, "winpe-usb") == 0 ||
+    confd_get_boolean_base(Config->key, "laurel_usb_host", false);
+  Print(L"[USB] Selected %a; host preparation=%a\n", Config->ident, Usb ? "ON" : "OFF");
   // Retry an earlier unconfirmed OTG disable before allowing another OS launch.
   // A failed cleanup leaves the ACPI node hidden and must not be ignored.
   EFI_STATUS Cleanup = LaurelUsbHostCleanup();
@@ -100,8 +145,7 @@ STATIC VOID AddFileEntry(CHAR8 *Id, CHAR8 *Description, CHAR8 *Icon,
 
 VOID LaurelMenuDefaults(VOID) {
 #if LAUREL_USB_ENABLE
-  *(volatile UINT32 *)(UINTN)LAUREL_USB_STATE_ADDRESS = 0;
-  MemoryFence();
+  LaurelUsbHostCleanup();
 #endif
   // First integration deliberately waits for input and cannot time out to an OS.
   // Disable unrestricted EFI probing: expose only known paths and builtins.
@@ -111,7 +155,11 @@ VOID LaurelMenuDefaults(VOID) {
   confd_set_boolean("boot.uefi_probe", false);
   confd_set_boolean("boot.uefi_bootmenu", false);
   confd_set_integer("boot.timeout", -1);
+#if LAUREL_USB_ENABLE
+  confd_set_string("boot.default", "usb-diagnostics");
+#else
   confd_set_string("boot.default", "shell");
+#endif
   confd_set_boolean("gui.dark", true);
   confd_set_integer("gui.rotate", 0);
   confd_set_integer("gui.dpi", 286);
@@ -132,15 +180,17 @@ VOID LaurelMenuProfile(VOID) {
   AddFileEntry("linux", "Linux diagnostic (RAM only)", "@bootitem-linux",
     L"\\EFI\\LaurelLinux\\legacy-initrd\\linux.efi", LinuxOptions, sizeof(LinuxOptions));
 #if LAUREL_USB_ENABLE
+  AddEntry("usb-diagnostics", "USB diagnostics (no Windows)", BOOT_UEFI_OPTION,
+    "@bootitem-uefi-bootitem");
+  if (boot_main_func[BOOT_UEFI_OPTION] != RunUsbOption) {
+    mOriginalUefiOption = boot_main_func[BOOT_UEFI_OPTION];
+    boot_main_func[BOOT_UEFI_OPTION] = RunUsbOption;
+  }
   if (confd_get_type("boot.configs.winpe.extra.option") == TYPE_INTEGER) {
     AddEntry("winpe-usb", "Windows PE USB host test", BOOT_UEFI_OPTION, "@bootitem-windows");
     confd_set_integer("boot.configs.winpe-usb.extra.option",
       confd_get_integer("boot.configs.winpe.extra.option", 0x10000));
     confd_set_boolean("boot.configs.winpe-usb.extra.laurel_usb_host", true);
-    if (boot_main_func[BOOT_UEFI_OPTION] != RunUsbOption) {
-      mOriginalUefiOption = boot_main_func[BOOT_UEFI_OPTION];
-      boot_main_func[BOOT_UEFI_OPTION] = RunUsbOption;
-    }
   }
 #endif
   // Do not advertise Android/recovery while boot_b holds this test firmware.

@@ -8,6 +8,7 @@
 #include <Uefi.h>
 #include <Library/IoLib.h>
 #include <Library/TimerLib.h>
+#include <Library/CacheMaintenanceLib.h>
 #include <Library/UefiLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Protocol/LaurelPmic.h>
@@ -25,6 +26,7 @@ static REG Regs[] = {
 static UINT8 Typec, Mode, SourceType, Otg;
 static unsigned Reads, ControllerReads, Writes, Enables, Disables, PmicReads;
 static unsigned FailRead, FailEnable, FailDisable, Cases;
+static unsigned CacheCleans, Fences;
 static EFI_STATUS LocateStatus;
 static REG *Reg(UINTN Address) {
   for (unsigned I=0;I<sizeof(Regs)/sizeof(Regs[0]);I++)
@@ -42,6 +44,11 @@ UINT32 EFIAPI MmioWrite32(UINTN Address, UINT32 Value) {
 }
 UINTN EFIAPI MicroSecondDelay(UINTN Us) { return Us; }
 UINTN EFIAPI Print(CONST CHAR16 *Format,...) { (void)Format;return 0; }
+VOID *EFIAPI WriteBackDataCacheRange(VOID *Address,UINTN Length) {
+  assert((UINTN)Address==LAUREL_USB_STATE_ADDRESS && Length==sizeof(UINT32));
+  CacheCleans++;return Address;
+}
+VOID EFIAPI MemoryFence(VOID) { assert(CacheCleans>Fences);Fences++; }
 static EFI_STATUS EFIAPI ReadPmic(UINT8 Sid,UINT16 Address,UINT8 *Value) {
   assert(Sid==2);PmicReads++;
   if (FailRead==PmicReads) return EFI_DEVICE_ERROR;
@@ -73,6 +80,7 @@ static void ResetState(void) {
   Typec=0x49;Mode=0;SourceType=8;Otg=0;
   Reads=ControllerReads=Writes=Enables=Disables=PmicReads=0;
   FailRead=FailEnable=FailDisable=0;LocateStatus=EFI_SUCCESS;
+  CacheCleans=Fences=0;
   for (unsigned I=0;I<6;I++) Regs[I].Value=1;
   Reg(0x0141A004)->Value=0x80000000;
   Reg(0x016130B4)->Value=0x20;Reg(0x04E0C120)->Value=0x5533330A;
@@ -92,7 +100,9 @@ static void Restored(void) {
 static void Smoke(void) {
   ResetState();assert(LaurelUsbHostPrepare()==EFI_SUCCESS);
   assert(Reg(LAUREL_USB_STATE_ADDRESS)->Value==LAUREL_USB_READY && Otg==1);
-  LaurelUsbHostCleanup();Restored();assert(Otg==0);Cases++;
+  assert(CacheCleans==2 && Fences==2);
+  LaurelUsbHostCleanup();Restored();assert(Otg==0);
+  assert(CacheCleans==3 && Fences==3);Cases++;
 }
 static void Repeated(void) {
   ResetState();assert(LaurelUsbHostPrepare()==EFI_SUCCESS);

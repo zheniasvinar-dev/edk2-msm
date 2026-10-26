@@ -24,11 +24,13 @@
   DevicePathLib
   IoLib
   TimerLib
+  CacheMaintenanceLib
 [Guids]
   gUefiShellFileGuid
 [Protocols]
   gEfiSimpleFileSystemProtocolGuid
   gLaurelPmicProtocolGuid
+  gEfiSimpleTextInProtocolGuid
 [Pcd]
   gSimpleInitTokenSpaceGuid.PcdLoggerdUseConsole
 [Sources]
