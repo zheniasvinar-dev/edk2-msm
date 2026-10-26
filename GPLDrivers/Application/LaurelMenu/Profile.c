@@ -197,8 +197,10 @@ VOID LaurelMenuProfile(VOID) {
 #if LAUREL_USB_ENABLE
   AddEntry("usb-menu", "Enable USB keyboard in menu", BOOT_UEFI_OPTION,
     "@bootitem-uefi-bootitem");
+  confd_set_boolean("boot.configs.usb-menu.extra.laurel_menu_action", true);
   AddEntry("usb-diagnostics", "USB diagnostics (no Windows)", BOOT_UEFI_OPTION,
     "@bootitem-uefi-bootitem");
+  confd_set_boolean("boot.configs.usb-diagnostics.extra.laurel_menu_action", true);
   if (boot_main_func[BOOT_UEFI_OPTION] != RunUsbOption) {
     mOriginalUefiOption = boot_main_func[BOOT_UEFI_OPTION];
     boot_main_func[BOOT_UEFI_OPTION] = RunUsbOption;
