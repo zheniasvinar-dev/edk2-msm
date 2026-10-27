@@ -14,6 +14,8 @@ import re
 import struct
 import subprocess
 import sys
+import uuid
+import zlib
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +29,39 @@ class Refusal(RuntimeError):
 def require(ok, message):
     if not ok:
         raise Refusal(message)
+
+def validate_gpt_primary(data, sector=4096):
+    """Validate the actual GPT header/entry array, excluding partition payload.
+
+    Qualcomm's captured disk starts usable storage at LBA6. A blanket34-sector
+    comparison includes persist filesystem metadata and is not a GPT check.
+    """
+    require(sector==4096 and len(data)>=2*sector,'Incomplete enrolled4Kn GPT')
+    header=bytearray(data[sector:2*sector])
+    require(header[:8]==b'EFI PART','Missing GPT signature')
+    size,wanted=struct.unpack_from('<II',header,12)
+    require(92<=size<=sector,'Invalid GPT header size')
+    struct.pack_into('<I',header,16,0)
+    require(zlib.crc32(header[:size])==wanted,'Invalid GPT header CRC')
+    current,alternate,first,last=struct.unpack_from('<4Q',header,24)
+    array_lba,count,entry_size,crc=struct.unpack_from('<QIII',header,72)
+    require(current==1 and first<=last<alternate,'Invalid GPT disk bounds')
+    require(array_lba>=2 and 1<=count<=4096 and 128<=entry_size<=4096 and entry_size%128==0,
+            'Invalid GPT entry geometry')
+    begin=array_lba*sector;end=begin+count*entry_size
+    require(end<=len(data) and end<=first*sector,'Truncated or overlapping GPT array')
+    entries=data[begin:end]
+    require(zlib.crc32(entries)==crc,'Invalid GPT array CRC')
+    return {'disk_guid':str(uuid.UUID(bytes_le=bytes(header[56:72]))),
+            'header_bytes':data[sector:sector+size],'mbr':data[:sector],
+            'array_bytes':entries,'first_usable_lba':first,'entry_array_lba':array_lba,
+            'entry_count':count,'entry_size':entry_size}
+
+def assert_gpt_matches(enrolled,current):
+    before=validate_gpt_primary(enrolled);after=validate_gpt_primary(current)
+    require(all(before[key]==after[key] for key in ('mbr','header_bytes','array_bytes')),
+            'Enrolled GPT header, partition entries or protective MBR changed')
+    return {key:after[key] for key in ('disk_guid','first_usable_lba','entry_array_lba','entry_count','entry_size')}
 
 def sha(path):
     h = hashlib.sha256()

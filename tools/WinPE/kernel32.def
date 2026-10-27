@@ -15,3 +15,6 @@ EXPORTS
   CreateProcessW
   GetExitCodeProcess
   GetLastError
+  DeviceIoControl
+  ReadFile
+  SetErrorMode

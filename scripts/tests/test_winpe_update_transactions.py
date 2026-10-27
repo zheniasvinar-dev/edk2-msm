@@ -59,10 +59,10 @@ class FakeRecovery:
 
 
 class WinpeTransactions(unittest.TestCase):
-    def exercise(self,device,new=b'new-WIM-data',expect_error=False):
+    def exercise(self,device,new=b'new-WIM-data',expect_error=False,retained_tag=None):
         with tempfile.TemporaryDirectory() as directory:
             p=Path(directory);wim=p/'new.wim';wim.write_bytes(new)
-            args=argparse.Namespace(serial='test-phone',wim=wim,previous_wim=p/'old.wim',journal=p/'journal.json')
+            args=argparse.Namespace(serial='test-phone',wim=wim,previous_wim=p/'old.wim',journal=p/'journal.json',retained_tag=retained_tag)
             metadata={'files':{'sources/boot.wim':hashlib.sha256(new).hexdigest()},
                       'previous_boot_wim_sha256':hashlib.sha256(device.old).hexdigest()}
             boot={'partitions':{'boot_b':{'sha256':'boot-hash'}}}
@@ -128,3 +128,23 @@ class WinpeTransactions(unittest.TestCase):
         self.assertEqual(device.calls.count('push'),2)
         self.assertEqual(device.files[update.CURRENT],contents)
         self.assertEqual(device.files[update.SAVED],b'original')
+
+    def test_versioned_update_preserves_earlier_and_current_backups(self):
+        device=FakeRecovery(b'current-WIM');device.files[update.SAVED]=b'earlier-WIM'
+        journal=self.exercise(device,retained_tag='v35-storage-diag')
+        self.assertEqual(journal['state'],'INSTALLED_AND_READBACK_VERIFIED')
+        self.assertEqual(device.files[update.SAVED],b'earlier-WIM')
+        self.assertEqual(device.files[update.CURRENT+'.pre-v35-storage-diag'],b'current-WIM')
+        self.assertEqual(device.files[update.CURRENT],b'new-WIM-data')
+
+    def test_versioned_interruption_preserves_current_original(self):
+        device=FakeRecovery(b'current-WIM',fail_prefix='mv '+update.CURRENT+'.staged-v35-storage-diag')
+        journal=self.exercise(device,retained_tag='v35-storage-diag',expect_error=True)
+        self.assertEqual(journal['interrupted_at'],'OLD_RETAINED')
+        self.assertEqual(device.files[update.CURRENT+'.pre-v35-storage-diag'],b'current-WIM')
+
+    def test_invalid_tag_never_contacts_recovery(self):
+        for tag in ['../../win','v35-bad;reboot','v35-','x'*80]:
+            with self.subTest(tag=tag),patch.object(update,'adb') as adb:
+                with self.assertRaises(update.Refusal):update.deploy(argparse.Namespace(retained_tag=tag))
+                adb.assert_not_called()
