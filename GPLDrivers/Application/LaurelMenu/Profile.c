@@ -9,6 +9,7 @@
 #include <Library/UefiLib.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/SimpleTextIn.h>
+#include <Protocol/UsbIo.h>
 #include <Protocol/LaurelPmic.h>
 #include "boot.h"
 #include "confd.h"
@@ -17,7 +18,62 @@
 extern EFI_STATUS LaurelUsbHostPrepare(VOID);
 extern EFI_STATUS LaurelUsbHostCleanup(VOID);
 extern EFI_STATUS LaurelUsbNativeStart(VOID);
+extern EFI_STATUS LaurelUsbNativeReport(VOID);
 STATIC boot_main *mOriginalUefiOption;
+STATIC VOID WaitForUsbDiagnostic(VOID) {
+  EFI_HANDLE *Handles = NULL;
+  EFI_SIMPLE_TEXT_INPUT_PROTOCOL *Input;
+  EFI_USB_IO_PROTOCOL *Io;
+  EFI_INPUT_KEY Key;
+  EFI_STATUS Status;
+  EFI_TPL OldTpl;
+  UINTN Count = 0, I, Pass, Tick = 0;
+  BOOLEAN IsUsb;
+  Print(L"[USB] Diagnostic pause: arrows/letters print USB key codes.\n");
+  Print(L"[USB] Power or Escape returns to menu; Windows will not start.\n");
+  // Enumerate again every second to include devices attached during this test.
+  // Resolve and consume under TPL_NOTIFY: a hub disconnect cannot invalidate
+  // the input protocol between HandleProtocol and ReadKeyStroke.
+  for (;;) {
+    if (Tick++ % 50 == 0) {
+      if (Handles != NULL) FreePool(Handles);
+      Handles = NULL; Count = 0;
+      Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiSimpleTextInProtocolGuid,
+                                      NULL, &Count, &Handles);
+      if (EFI_ERROR(Status)) Count = 0;
+      if (Count == 0) {
+        Print(L"[USB] No input handles; returning to menu.\n");
+        if (Handles != NULL) FreePool(Handles);
+        gBS->Stall(3000000);
+        return;
+      }
+      if (Tick == 1) for (I = 0; I < Count; I++) {
+        OldTpl = gBS->RaiseTPL(TPL_NOTIFY);
+        if (!EFI_ERROR(gBS->HandleProtocol(Handles[I], &gEfiSimpleTextInProtocolGuid,
+                                          (VOID **)&Input))) Input->Reset(Input, FALSE);
+        gBS->RestoreTPL(OldTpl);
+      }
+    }
+    // Poll USB keyboard handles first, then board inputs. The console splitter
+    // is skipped so a USB key is not mislabeled as a physical-button event.
+    for (Pass = 0; Pass < 2; Pass++) for (I = 0; I < Count; I++) {
+      OldTpl = gBS->RaiseTPL(TPL_NOTIFY);
+      IsUsb = !EFI_ERROR(gBS->HandleProtocol(Handles[I], &gEfiUsbIoProtocolGuid, (VOID **)&Io));
+      Status = gBS->HandleProtocol(Handles[I], &gEfiSimpleTextInProtocolGuid, (VOID **)&Input);
+      if (!EFI_ERROR(Status) && Input != gST->ConIn && IsUsb == (Pass == 0))
+        Status = Input->ReadKeyStroke(Input, &Key);
+      else Status = EFI_NOT_READY;
+      gBS->RestoreTPL(OldTpl);
+      if (EFI_ERROR(Status)) continue;
+      if (IsUsb) Print(L"[USB KEY] scan=%04x unicode=%04x\n", Key.ScanCode, Key.UnicodeChar);
+      if (Key.ScanCode == SCAN_ESC || (!IsUsb && Key.UnicodeChar == CHAR_CARRIAGE_RETURN)) {
+        if (Handles != NULL) FreePool(Handles);
+        return;
+      }
+    }
+    gBS->Stall(20000);
+  }
+}
 STATIC int RunUsbDiagnostic(VOID) {
   EFI_HANDLE *Handles = NULL;
   EFI_SIMPLE_TEXT_INPUT_PROTOCOL *Input;
@@ -67,13 +123,15 @@ STATIC int RunUsbOption(boot_config *Config) {
     if (!EFI_ERROR(Status)) Status = LaurelUsbHostPrepare();
     if (!EFI_ERROR(Status)) Status = LaurelUsbNativeStart();
     Print(L"[USB] Menu keyboard preparation: %r\n", Status);
+    // Keep results visible even when the schedule failed or no device bound.
+    // This local GUI action cannot fall through into Windows boot.
+    LaurelUsbNativeReport();
+    WaitForUsbDiagnostic();
     if (EFI_ERROR(Status)) {
       EFI_STATUS CleanupStatus = LaurelUsbHostCleanup();
       Print(L"[USB] Native failure cleanup: %r\n", CleanupStatus);
-      gBS->Stall(15000000);
       return -1;
     }
-    gBS->Stall(3000000);
     return 0; // Host stays active while the menu/tools consume keyboard input.
   }
   bool Usb = strcmp(Config->ident, "winpe-usb") == 0 ||

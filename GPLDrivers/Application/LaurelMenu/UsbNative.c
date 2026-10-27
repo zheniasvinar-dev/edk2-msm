@@ -6,6 +6,7 @@
 #include <Protocol/PciIo.h>
 #include <Protocol/Usb2HostController.h>
 #include <Protocol/UsbIo.h>
+#include <Protocol/SimpleTextIn.h>
 #include <Protocol/LaurelPmic.h>
 #include <Library/IoLib.h>
 #include <Library/MemoryAllocationLib.h>
@@ -16,6 +17,84 @@
 #define XHCI_BASE 0x04E00000U
 STATIC EFI_HANDLE mNativeUsb;
 STATIC BOOLEAN mNativeAttempted;
+
+// Protocol installation alone does not prove that XhciDxe started its schedule.
+// Its upstream Start path does not propagate every reset/run failure.
+STATIC EFI_STATUS NativeRunning(EFI_USB2_HC_PROTOCOL *Hc) {
+  EFI_USB_HC_STATE State;
+  EFI_STATUS Status;
+  UINT32 Cap, Command, UsbStatus;
+  Status = Hc->GetState(Hc, &State);
+  if (EFI_ERROR(Status)) return Status;
+  Cap = MmioRead32(XHCI_BASE) & 0xFF;
+  if (Cap < 0x20 || Cap > 0x80) return EFI_DEVICE_ERROR;
+  Command = MmioRead32(XHCI_BASE + Cap);
+  UsbStatus = MmioRead32(XHCI_BASE + Cap + 4);
+  Print(L"[USB] HC state=%u USBCMD=%08x USBSTS=%08x\n", State, Command, UsbStatus);
+  // Run/Stop=1; HCHalted, HostSystemError, ControllerNotReady and
+  // HostControllerError must all be clear. Do not clear evidence here.
+  if (State != EfiUsbHcStateOperational || (Command & 1) == 0 ||
+      (UsbStatus & ((1U << 12) | (1U << 11) | (1U << 2) | 1)) != 0)
+    return EFI_DEVICE_ERROR;
+  return EFI_SUCCESS;
+}
+
+EFI_STATUS LaurelUsbNativeReport(VOID) {
+  EFI_USB2_HC_PROTOCOL *Hc;
+  EFI_USB_IO_PROTOCOL *Io;
+  EFI_USB_DEVICE_DESCRIPTOR Device;
+  EFI_USB_INTERFACE_DESCRIPTOR Interface;
+  EFI_USB_PORT_STATUS Port;
+  EFI_HANDLE *Handles = NULL;
+  EFI_SIMPLE_TEXT_INPUT_PROTOCOL *Input;
+  EFI_STATUS Status, Running, DeviceStatus, InterfaceStatus;
+  EFI_TPL OldTpl;
+  UINT8 Speed, Ports, Is64;
+  UINT32 Cap, RawPorts;
+  UINTN Count = 0, I, Keyboards = 0;
+  if (mNativeUsb == NULL || MmioRead32(LAUREL_USB_STATE_ADDRESS) != LAUREL_USB_READY)
+    return EFI_NOT_READY;
+  Status = gBS->HandleProtocol(mNativeUsb, &gEfiUsb2HcProtocolGuid, (VOID **)&Hc);
+  Print(L"[USB] HC protocol: %r\n", Status);
+  if (EFI_ERROR(Status)) return Status;
+  Running = NativeRunning(Hc);
+  Status = Hc->GetCapability(Hc, &Speed, &Ports, &Is64);
+  if (EFI_ERROR(Status)) return Status;
+  Cap = MmioRead32(XHCI_BASE) & 0xFF;
+  RawPorts = MmioRead32(XHCI_BASE + 4) >> 24;
+  if (Cap < 0x20 || Cap > 0x80 || Ports == 0 || Ports > 16 || Ports != RawPorts)
+    return EFI_DEVICE_ERROR;
+  for (I = 0; I < Ports; I++) {
+    Status = Hc->GetRootHubPortStatus(Hc, (UINT8)I, &Port);
+    if (EFI_ERROR(Status)) Print(L"[USB] Port %u: %r\n", I + 1, Status);
+    else Print(L"[USB] Port %u stat=%04x change=%04x PORTSC=%08x\n",
+      I + 1, Port.PortStatus, Port.PortChangeStatus,
+      MmioRead32(XHCI_BASE + Cap + 0x400 + I * 0x10));
+  }
+  Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &Count, &Handles);
+  Print(L"[USB] USB I/O total=%u (%r)\n", Count, Status);
+  if (!EFI_ERROR(Status)) for (I = 0; I < Count && I < 16; I++) {
+    OldTpl = gBS->RaiseTPL(TPL_NOTIFY);
+    Status = gBS->HandleProtocol(Handles[I], &gEfiUsbIoProtocolGuid, (VOID **)&Io);
+    if (EFI_ERROR(Status)) { gBS->RestoreTPL(OldTpl); continue; }
+    DeviceStatus = Io->UsbGetDeviceDescriptor(Io, &Device);
+    InterfaceStatus = Io->UsbGetInterfaceDescriptor(Io, &Interface);
+    Status = gBS->HandleProtocol(Handles[I], &gEfiSimpleTextInProtocolGuid, (VOID **)&Input);
+    gBS->RestoreTPL(OldTpl);
+    if (EFI_ERROR(DeviceStatus) || EFI_ERROR(InterfaceStatus)) {
+      Print(L"[USB] Device %u descriptor=%r interface=%r\n", I, DeviceStatus, InterfaceStatus);
+      continue;
+    }
+    if (!EFI_ERROR(Status)) Keyboards++;
+    Print(L"[USB] %04x:%04x IF%u class=%02x/%02x/%02x keyboard=%a\n",
+      Device.IdVendor, Device.IdProduct, Interface.InterfaceNumber,
+      Interface.InterfaceClass, Interface.InterfaceSubClass, Interface.InterfaceProtocol,
+      EFI_ERROR(Status) ? "NO" : "YES");
+  }
+  if (Handles != NULL) FreePool(Handles);
+  Print(L"[USB] USB keyboard protocols (first 16 interfaces)=%u\n", Keyboards);
+  return Running;
+}
 
 EFI_STATUS LaurelUsbNativeStop(VOID) {
   EFI_USB2_HC_PROTOCOL *Hc;
@@ -82,6 +161,8 @@ EFI_STATUS LaurelUsbNativeStart(VOID) {
   Status = Hc->GetCapability(Hc, &Speed, &Ports, &Is64);
   if (EFI_ERROR(Status)) return Status;
   Print(L"[USB] Native HC speed=%u ports=%u DMA64=%u\n", Speed, Ports, Is64);
+  Status = NativeRunning(Hc);
+  if (EFI_ERROR(Status)) return Status;
   gBS->Stall(5000000); // Allow the standard hub timer to enumerate peripherals.
   Status = gBS->LocateHandleBuffer(ByProtocol, &gEfiUsbIoProtocolGuid, NULL, &Count, &Handles);
   Print(L"[USB] Native USB I/O handles=%u (%r)\n", Count, Status);

@@ -23,6 +23,8 @@ typedef int boot_main(boot_config *);
 static unsigned Probes,Prepares,Cleanups,Boots,Stalls,FailCleanup,Natives;
 static EFI_STATUS PrepareStatus,NativeStatus;
 static bool Flag,Prepared;
+static EFI_STATUS LaurelUsbNativeReport(void) {return EFI_SUCCESS;}
+static void WaitForUsbDiagnostic(void) {}
 static int RunUsbDiagnostic(void) {Probes++;return 42;}
 static bool confd_get_boolean_base(const char *Base,const char *Key,bool Default) {
  assert(strcmp(Base,"boot.configs.test.extra")==0);
