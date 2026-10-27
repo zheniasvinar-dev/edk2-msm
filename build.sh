@@ -144,6 +144,7 @@ function _build(){
         -D LAUREL_LINUX_BOOT="${LAUREL_LINUX_BOOT:-0}" \
         -D LAUREL_GUI_BOOT="${LAUREL_GUI_BOOT:-0}" \
         -D LAUREL_USB_ENABLE="${LAUREL_USB_ENABLE:-0}" \
+        -D LAUREL_NATIVE_UFS_ENABLE="${LAUREL_NATIVE_UFS_ENABLE:-0}" \
 		||return "$?"
 	_call_hook platform_build_kernel||return "$?"
 	_call_hook platform_build_bootimg||return "$?"

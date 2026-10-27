@@ -4,7 +4,7 @@
 #include <Library/PcdLib.h>
 #include <libfdt.h>
 #include <Library/PlatformMemoryMapLib.h>
-#if LAUREL_USB_ENABLE
+#if LAUREL_USB_ENABLE || LAUREL_NATIVE_UFS_ENABLE
 #define PORT_STATE_TYPE EfiACPIMemoryNVS
 #else
 #define PORT_STATE_TYPE BsData

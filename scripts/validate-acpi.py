@@ -5,7 +5,8 @@ import argparse
 import json
 import struct
 p=argparse.ArgumentParser(); p.add_argument('build',type=Path)
-p.add_argument('--expect-usb',action='store_true'); args=p.parse_args()
+p.add_argument('--expect-usb',action='store_true')
+p.add_argument('--expect-native-ufs',action='store_true'); args=p.parse_args()
 tables={}
 for f in args.build.glob('FV/Ffs/*LaurelAcpiTables/*.raw'):
     b=f.read_bytes()
@@ -43,7 +44,15 @@ if usb:
     assert struct.pack('<I',287) in tables['DSDT']
     assert struct.pack('<I',0x8ff70100) in tables['DSDT']
     assert struct.pack('<I',0x58484349) in tables['DSDT']
+native_ufs=b'PRP0001\0' in tables['DSDT']
+assert native_ufs == args.expect_native_ufs, 'Unexpected native UFS ACPI exposure'
+if native_ufs:
+    assert struct.pack('<II',0x04804000,0x3000) in tables['DSDT']
+    assert struct.pack('<I',388) in tables['DSDT']
+    assert struct.pack('<I',0x8ff70104) in tables['DSDT']
+    assert struct.pack('<I',0x55465349) in tables['DSDT']
+    assert b'QCOM24A5' not in tables['DSDT']
 print(json.dumps({'tables':{name:len(b) for name,b in tables.items()},'MPIDR':cpus,
                   'GICD':hex(distributor[0][0]),'GICR':hex(redistributor[0][0]),
-                  'timer_GSIV':timer_values,'usb_xhci_experiment':usb,
+                  'timer_GSIV':timer_values,'usb_xhci_experiment':usb,'native_ufs_experiment':native_ufs,
                   'status':'HOST_VALIDATED_HARDWARE_UNTESTED'},indent=2))

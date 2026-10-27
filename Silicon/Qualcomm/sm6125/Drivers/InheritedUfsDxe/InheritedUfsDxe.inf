@@ -11,11 +11,17 @@
 [Packages]
   MdePkg/MdePkg.dec
   MdeModulePkg/MdeModulePkg.dec
+  Silicon/Qualcomm/sm6125/sm6125.dec
 [LibraryClasses]
   DebugLib
   IoLib
   UefiDriverEntryPoint
   NonDiscoverableDeviceRegistrationLib
+  CacheMaintenanceLib
+  BaseLib
+  UefiBootServicesTableLib
+[Guids]
+  gEfiEventExitBootServicesGuid
 [Protocols]
   gEfiCpuArchProtocolGuid
 [Depex]

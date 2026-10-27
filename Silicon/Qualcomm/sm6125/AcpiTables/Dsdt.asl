@@ -1,7 +1,32 @@
 // SPDX-License-Identifier: BSD-2-Clause-Patent
-// Only verified processors are exposed. No invented Qualcomm peripheral HIDs.
+// Verified resources only; optional peripheral experiments default off.
 DefinitionBlock ("Dsdt.aml", "DSDT", 2, "XIAOMI", "MIA36125", 1) {
     Scope (\_SB) {
+#if LAUREL_NATIVE_UFS_ENABLE
+        // Live DT SPI 0x164 (356) + 32 = GSIV 388. Recovery reports Edge.
+        // PRP0001 describes a DT-compatible platform device; _CLS requests
+        // the generic UFS class, not Qualcomm's 8996-specific INF settings.
+        OperationRegion (UFSS, SystemMemory, 0x8FF70104, 4)
+        Field (UFSS, DWordAcc, NoLock, Preserve) { UFRD, 32 }
+        Device (UFS0) {
+            Name (_HID, "PRP0001")
+            Name (_UID, Zero)
+            Name (_CLS, Package () { 0x01, 0x09, 0x01 })
+            Name (_CCA, Zero)
+            Method (_STA, 0, NotSerialized) {
+                If (UFRD == 0x55465349) { Return (0x0F) }
+                Return (Zero)
+            }
+            Name (_CRS, ResourceTemplate () {
+                Memory32Fixed (ReadWrite, 0x04804000, 0x3000)
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, Exclusive) { 388 }
+            })
+            Name (_DSD, Package () {
+                ToUUID ("daffd814-6eba-4d8c-8a91-bc9bbf4aa301"),
+                Package () { Package () { "compatible", "qcom,ufshc" } }
+            })
+        }
+#endif
 #if LAUREL_USB_ENABLE
         // Live DT: DWC3 xHCI register bank at 0x04e00000..0x04e07fff,
         // SPI255 => GSIV287. Only expose it after guarded host preparation.

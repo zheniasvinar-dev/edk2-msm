@@ -9,9 +9,10 @@ from firmware_harness import compile_harness, run_harness
 class FirmwareCompilerTests(unittest.TestCase):
     def check(self, compiler, flags=(), architecture='X64', prefix=()):
         with tempfile.TemporaryDirectory() as directory:
-            for source in ['UsbHostHarness.c', 'PmicHarness.c', 'UsbNativeHarness.c']:
+            for source in ['UsbHostHarness.c', 'PmicHarness.c', 'UsbNativeHarness.c','UfsHandoffHarness.c']:
                 executable=Path(directory)/source.removesuffix('.c')
-                compile_harness(source, executable, compiler, architecture, flags)
+                compile_harness(source, executable, compiler, architecture,
+                                (*flags, '-DLAUREL_NATIVE_UFS_ENABLE=1') if source=='UfsHandoffHarness.c' else flags)
                 self.assertIn('HARNESS PASS', run_harness(executable, prefix=prefix))
 
     def test_gcc_address_and_undefined_sanitizers(self):

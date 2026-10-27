@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: BSD-2-Clause-Patent
+#ifndef LAUREL_UFS_HANDOFF_H
+#define LAUREL_UFS_HANDOFF_H
+#define LAUREL_UFS_STATE_ADDRESS 0x8FF70104U
+#define LAUREL_UFS_READY 0x55465349U
+#endif
