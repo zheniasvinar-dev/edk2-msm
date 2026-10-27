@@ -11,6 +11,7 @@
 
 static HANDLE output, logfile;
 static WCHAR ids[65536];
+static WCHAR property_ids[1024];
 static DWORD key_count;
 static BYTE first_sector[4096];
 static PROCESS_INFORMATION wpe_process;
@@ -55,7 +56,25 @@ static BOOL prefix(const WCHAR *s, const WCHAR *p) {
   while (*p) { if (*p++ != *s++) return FALSE; }
   return TRUE;
 }
-static void status_line(const WCHAR *id) {
+static void id_property(DEVINST dev, ULONG property, const char *label) {
+  ULONG type = 0, size = sizeof(property_ids);
+  CONFIGRET r = node_property(dev, property, &type, property_ids, &size, 0);
+  text("    "); text(label); text("=");
+  if (r != CR_SUCCESS || type != REG_MULTI_SZ || size > sizeof(property_ids)) {
+    text("unavailable CM="); number(r); text("\r\n"); return;
+  }
+  // Configuration Manager returns a bounded MULTI_SZ, including both NULs.
+  property_ids[1022] = property_ids[1023] = 0;
+  for (unsigned i = 0; i < size/sizeof(WCHAR) && property_ids[i];) {
+    unsigned next = i;
+    while (next < size/sizeof(WCHAR) && property_ids[next]) next++;
+    if (next == size/sizeof(WCHAR)) { text("[unterminated]"); break; }
+    if (i) text(" | ");
+    wide(property_ids+i); i = next+1;
+  }
+  text("\r\n");
+}
+static void status_line(const WCHAR *id, BOOL details) {
   DEVINST dev;
   ULONG flags = 0, problem = 0, type = 0, size;
   WCHAR service[80] = {0};
@@ -72,8 +91,12 @@ static void status_line(const WCHAR *id) {
     }
   }
   text("\r\n");
+  if (details && node_property) {
+    id_property(dev, CM_DRP_HARDWAREID, "Hardware IDs");
+    id_property(dev, CM_DRP_COMPATIBLEIDS, "Compatible IDs");
+  }
 }
-static void inventory(void) {
+static void inventory(BOOL storage_only) {
   ULONG chars = 0, usb = 0, hid = 0, controllers = 0, storage = 0;
   CONFIGRET r = list_size(&chars, NULL, CM_GETIDLIST_FILTER_PRESENT);
   if (r != CR_SUCCESS || chars > sizeof(ids)/sizeof(ids[0])) {
@@ -85,13 +108,17 @@ static void inventory(void) {
     BOOL u = prefix(id, L"USB\\"), h = prefix(id, L"HID\\");
     BOOL c = prefix(id, L"ACPI\\PNP0D10") || prefix(id, L"ACPI\\PNP0D15");
     BOOL s = prefix(id, L"ACPI\\PRP0001") || prefix(id, L"SCSI\\") || prefix(id, L"STORAGE\\");
-    if (u || h || c || s) { status_line(id); usb += u; hid += h; controllers += c; storage += s; }
+    if ((!storage_only && (u || h || c)) || s) {
+      status_line(id, storage_only); usb += u; hid += h; controllers += c; storage += s;
+    }
     while (*id) id++;
     id++;
   }
-  text("[USB SUMMARY] xHCI ACPI="); number(controllers);
-  text(" USB nodes="); number(usb); text(" HID nodes="); number(hid);
-  text(" key presses="); number(key_count); text("\r\n");
+  if (!storage_only) {
+    text("[USB SUMMARY] xHCI ACPI="); number(controllers);
+    text(" USB nodes="); number(usb); text(" HID nodes="); number(hid);
+    text(" key presses="); number(key_count); text("\r\n");
+  }
   text("[STORAGE SUMMARY] candidate/controller/SCSI/volume nodes="); number(storage); text("\r\n");
   if (wpe_process.hProcess) {
     DWORD code;
@@ -177,11 +204,13 @@ void mainCRTStartup(void) {
   }
   text("Monitoring 30 seconds. Try a key; character text is not recorded.\r\n");
   for (unsigned sample = 0; sample < 6; sample++) {
-    text("\r\nSample "); number(sample+1); text("\r\n"); inventory();
+    text("\r\nSample "); number(sample+1); text("\r\n"); inventory(FALSE);
     for (unsigned i = 0; i < 50; i++) { keys(); Sleep(100); }
   }
   text("[LAUREL USB DIAG DONE] key presses="); number(key_count); text("\r\n");
   disks(); // Read-only handles; no formatting, partition changes or raw writes.
+  text("\r\n[LAUREL FINAL STORAGE INVENTORY]\r\n");
+  inventory(TRUE); // Keep the UFS binding and compatible IDs visible for a photo.
   if (logfile != INVALID_HANDLE_VALUE) CloseHandle(logfile);
   if (wpe_process.hThread) CloseHandle(wpe_process.hThread);
   if (wpe_process.hProcess) CloseHandle(wpe_process.hProcess);
