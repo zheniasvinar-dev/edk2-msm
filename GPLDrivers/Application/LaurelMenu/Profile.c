@@ -231,7 +231,11 @@ VOID LaurelMenuDefaults(VOID) {
   confd_set_boolean("boot.uefi_bootmenu", false);
   confd_set_integer("boot.timeout", -1);
 #if LAUREL_USB_ENABLE
+#if LAUREL_NATIVE_UFS_ENABLE
+  confd_set_string("boot.default", "winpe-usb");
+#else
   confd_set_string("boot.default", "usb-menu");
+#endif
 #else
   confd_set_string("boot.default", "shell");
 #endif
@@ -250,7 +254,11 @@ VOID LaurelMenuProfile(VOID) {
   AsciiSPrint(ShellGuid, sizeof(ShellGuid), "%g", &gUefiShellFileGuid);
   AddEntry("shell", "UEFI Shell", BOOT_EFI, "@bootitem-uefi-bootitem");
   confd_set_string("boot.configs.shell.extra.efi_fv_guid", ShellGuid);
+#if LAUREL_NATIVE_UFS_ENABLE
+  AddFileEntry("winpe", "Windows Boot Manager", "@bootitem-windows",
+#else
   AddFileEntry("winpe", "Windows PE ARM64", "@bootitem-windows",
+#endif
     L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi", NULL, 0);
   AddFileEntry("linux", "Linux diagnostic (RAM only)", "@bootitem-linux",
     L"\\EFI\\LaurelLinux\\legacy-initrd\\linux.efi", LinuxOptions, sizeof(LinuxOptions));
@@ -266,7 +274,11 @@ VOID LaurelMenuProfile(VOID) {
     boot_main_func[BOOT_UEFI_OPTION] = RunUsbOption;
   }
   if (confd_get_type("boot.configs.winpe.extra.option") == TYPE_INTEGER) {
+#if LAUREL_NATIVE_UFS_ENABLE
+    AddEntry("winpe-usb", "Windows 10 Pro ARM64 + USB", BOOT_UEFI_OPTION, "@bootitem-windows");
+#else
     AddEntry("winpe-usb", "Windows PE USB host test", BOOT_UEFI_OPTION, "@bootitem-windows");
+#endif
     confd_set_integer("boot.configs.winpe-usb.extra.option",
       confd_get_integer("boot.configs.winpe.extra.option", 0x10000));
     confd_set_boolean("boot.configs.winpe-usb.extra.laurel_usb_host", true);

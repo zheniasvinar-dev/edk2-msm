@@ -43,7 +43,8 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "XIAOMI", "MIA36125", 1) {
             }
             Name (_CRS, ResourceTemplate () {
                 Memory32Fixed (ReadWrite, 0x04E00000, 0x8000)
-                Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 287 }
+                // Recovery: GICv3 hwirq287 Edge (not an assumed level IRQ).
+                Interrupt (ResourceConsumer, Edge, ActiveHigh, Shared) { 287 }
             })
         }
 #endif

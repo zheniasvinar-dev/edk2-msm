@@ -41,7 +41,7 @@ if args.expect_usb:
 if usb:
     # Compiled AML resources and ACPI NVS mailbox must match the board source.
     assert struct.pack('<II',0x04e00000,0x8000) in tables['DSDT']
-    assert struct.pack('<I',287) in tables['DSDT']
+    assert b'\x89\x06\x00\x0b\x01'+struct.pack('<I',287) in tables['DSDT'], 'USB GSIV287 must be Edge/ActiveHigh/Shared'
     assert struct.pack('<I',0x8ff70100) in tables['DSDT']
     assert struct.pack('<I',0x58484349) in tables['DSDT']
 native_ufs=b'PRP0001\0' in tables['DSDT']

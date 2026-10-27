@@ -1,6 +1,7 @@
 """Execute production AML against ACPICA simulated RAM, never physical memory."""
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -23,6 +24,7 @@ class UsbAcpiExecution(unittest.TestCase):
     def test_mailbox_rejects_zero_wrong_and_stale_then_accepts_ready(self):
         with tempfile.TemporaryDirectory() as directory:
             path=Path(directory);dsdt=self.compile_dsdt(path,1)
+            self.assertIn(b'\x89\x06\x00\x0b\x01'+struct.pack('<I',287),dsdt.read_bytes())
             source=path/'test.asl'
             source.write_text(r'''
 DefinitionBlock ("", "SSDT", 2, "LAUREL", "USBTEST", 1) {
