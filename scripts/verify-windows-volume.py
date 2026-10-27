@@ -22,8 +22,10 @@ def verify(a):
             'Changed target size')
     record['state']='READING_BACK_WIN';a.journal.write_text(json.dumps(record,indent=2)+'\n')
     print('Reading the complete installed Windows volume SHA256',flush=True)
+    # Hash the block device directly. A large dd-to-pipe transfer is needlessly
+    # expensive in this recovery and adds no integrity check to SHA256.
     result=subprocess.run(['adb','-s',serial,'shell',
-        'dd if=/dev/block/by-name/win bs=8388608 2>/tmp/laurel-win-verify-dd.log | sha256sum'],
+        'sha256sum /dev/block/by-name/win'],
         capture_output=True,text=True,check=True,timeout=2400)
     words=result.stdout.split()
     require(len(words)==2 and len(words[0])==64,'Incomplete device SHA256')
