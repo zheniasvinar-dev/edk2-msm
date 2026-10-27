@@ -30,6 +30,7 @@ STATIC VOID WaitForUsbDiagnostic(VOID) {
   UINTN Count = 0, I, Pass, Tick = 0;
   BOOLEAN IsUsb;
   Print(L"[USB] Diagnostic pause: arrows/letters print USB key codes.\n");
+  Print(L"[USB] Volume Up refreshes device/port diagnostics.\n");
   Print(L"[USB] Power or Escape returns to menu; Windows will not start.\n");
   // Enumerate again every second to include devices attached during this test.
   // Resolve and consume under TPL_NOTIFY: a hub disconnect cannot invalidate
@@ -66,6 +67,7 @@ STATIC VOID WaitForUsbDiagnostic(VOID) {
       gBS->RestoreTPL(OldTpl);
       if (EFI_ERROR(Status)) continue;
       if (IsUsb) Print(L"[USB KEY] scan=%04x unicode=%04x\n", Key.ScanCode, Key.UnicodeChar);
+      if (!IsUsb && Key.ScanCode == SCAN_UP) LaurelUsbNativeReport();
       if (Key.ScanCode == SCAN_ESC || (!IsUsb && Key.UnicodeChar == CHAR_CARRIAGE_RETURN)) {
         if (Handles != NULL) FreePool(Handles);
         return;

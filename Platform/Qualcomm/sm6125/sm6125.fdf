@@ -156,7 +156,12 @@ APRIORI DXE {
 !endif
   INF MdeModulePkg/Bus/Usb/UsbBusDxe/UsbBusDxe.inf
   INF MdeModulePkg/Bus/Usb/UsbMouseDxe/UsbMouseDxe.inf
+!if $(LAUREL_USB_ENABLE) == 0
   INF MdeModulePkg/Bus/Usb/UsbMassStorageDxe/UsbMassStorageDxe.inf
+!endif
+  # USB input experiments omit mass-storage probing. Composite hub/Ethernet
+  # firmware can expose an installer disk. Failed SCSI reads occurred during
+  # v33 enumeration. This does not change Windows' own USB storage drivers.
 
   #
   # FAT filesystem + GPT/MBR partitioning

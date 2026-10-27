@@ -24,6 +24,7 @@ class DiagnosticPause(unittest.TestCase):
 EFI_GUID gEfiSimpleTextInProtocolGuid={.Data1=1},gEfiUsbIoProtocolGuid={.Data1=2};
 static EFI_SIMPLE_TEXT_INPUT_PROTOCOL Board,Usb,Splitter;
 static EFI_USB_IO_PROTOCOL Io;
+static EFI_STATUS LaurelUsbNativeReport(void) {return EFI_SUCCESS;}
 static unsigned Mode,CurrentTpl,Polls,UsbReads,Resets,Freed,Keys,SplitterReads;
 static EFI_TPL EFIAPI Raise(EFI_TPL New) {unsigned old=CurrentTpl;assert(New==TPL_NOTIFY);CurrentTpl=New;return old;}
 static VOID EFIAPI Restore(EFI_TPL Old) {assert(CurrentTpl==TPL_NOTIFY);CurrentTpl=Old;}

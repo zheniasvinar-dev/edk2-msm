@@ -44,6 +44,7 @@ EFI_STATUS LaurelUsbNativeReport(VOID) {
   EFI_USB_IO_PROTOCOL *Io;
   EFI_USB_DEVICE_DESCRIPTOR Device;
   EFI_USB_INTERFACE_DESCRIPTOR Interface;
+  EFI_USB_ENDPOINT_DESCRIPTOR Endpoint;
   EFI_USB_PORT_STATUS Port;
   EFI_HANDLE *Handles = NULL;
   EFI_SIMPLE_TEXT_INPUT_PROTOCOL *Input;
@@ -51,7 +52,7 @@ EFI_STATUS LaurelUsbNativeReport(VOID) {
   EFI_TPL OldTpl;
   UINT8 Speed, Ports, Is64;
   UINT32 Cap, RawPorts;
-  UINTN Count = 0, I, Keyboards = 0;
+  UINTN Count = 0, I, EndpointIndex, Keyboards = 0;
   if (mNativeUsb == NULL || MmioRead32(LAUREL_USB_STATE_ADDRESS) != LAUREL_USB_READY)
     return EFI_NOT_READY;
   Status = gBS->HandleProtocol(mNativeUsb, &gEfiUsb2HcProtocolGuid, (VOID **)&Hc);
@@ -90,6 +91,18 @@ EFI_STATUS LaurelUsbNativeReport(VOID) {
       Device.IdVendor, Device.IdProduct, Interface.InterfaceNumber,
       Interface.InterfaceClass, Interface.InterfaceSubClass, Interface.InterfaceProtocol,
       EFI_ERROR(Status) ? "NO" : "YES");
+    Print(L"[USB] Device class=%02x/%02x/%02x EP0=%u endpoints=%u\n",
+      Device.DeviceClass, Device.DeviceSubClass, Device.DeviceProtocol,
+      Device.MaxPacketSize0, Interface.NumEndpoints);
+    for (EndpointIndex = 0; EndpointIndex < Interface.NumEndpoints && EndpointIndex < 8; EndpointIndex++) {
+      OldTpl = gBS->RaiseTPL(TPL_NOTIFY);
+      Status = gBS->HandleProtocol(Handles[I], &gEfiUsbIoProtocolGuid, (VOID **)&Io);
+      if (!EFI_ERROR(Status)) Status = Io->UsbGetEndpointDescriptor(Io, (UINT8)EndpointIndex, &Endpoint);
+      gBS->RestoreTPL(OldTpl);
+      if (EFI_ERROR(Status)) break;
+      Print(L"[USB] EP=%02x type=%u packet=%u interval=%u\n", Endpoint.EndpointAddress,
+        Endpoint.Attributes & 3, Endpoint.MaxPacketSize, Endpoint.Interval);
+    }
   }
   if (Handles != NULL) FreePool(Handles);
   Print(L"[USB] USB keyboard protocols (first 16 interfaces)=%u\n", Keyboards);
