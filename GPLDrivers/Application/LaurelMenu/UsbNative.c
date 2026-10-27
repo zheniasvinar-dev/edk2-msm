@@ -33,7 +33,7 @@ STATIC EFI_STATUS NativeRunning(EFI_USB2_HC_PROTOCOL *Hc) {
   Print(L"[USB] HC state=%u USBCMD=%08x USBSTS=%08x\n", State, Command, UsbStatus);
   // Run/Stop=1; HCHalted, HostSystemError, ControllerNotReady and
   // HostControllerError must all be clear. Do not clear evidence here.
-  if (State != EfiUsbHcStateOperational || (Command & 1) == 0 ||
+  if (State != EfiUsbHcStateOperational || (Command & 3) != 1 ||
       (UsbStatus & ((1U << 12) | (1U << 11) | (1U << 2) | 1)) != 0)
     return EFI_DEVICE_ERROR;
   return EFI_SUCCESS;

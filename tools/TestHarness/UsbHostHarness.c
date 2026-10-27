@@ -21,7 +21,7 @@ static REG Regs[] = {
   {0x04E0C110,0x2000},{0x04E0C200,0x140},{0x04E0C704,0x80000000},
   {0x04E0C70C,1U<<22},{0x04E00000,0x01000040},{0x04E00004,0x02000120},
   {0x04E00014,0x3000},{0x04E00018,0x2000},
-  {LAUREL_USB_STATE_ADDRESS,0}
+  {LAUREL_USB_STATE_ADDRESS,0},{0x04EF8808,0}
   ,{0x0141A01C,0},{0x0141A020,0x108}
 };
 static UINT8 Typec, Mode, SourceType, Otg;
@@ -33,6 +33,7 @@ static unsigned DrpEnables, DrpRestores, DrpFails, DrpRestoreFails, DrpAttach;
 static EFI_STATUS LocateStatus;
 static EFI_STATUS NativeStopStatus;
 static unsigned ClockFailures, IgnoreClockRestore;
+static unsigned HsWrites,HsFail;
 static UINT32 InitialRoot;
 static REG *Reg(UINTN Address) {
   for (unsigned I=0;I<sizeof(Regs)/sizeof(Regs[0]);I++)
@@ -62,6 +63,7 @@ UINT32 EFIAPI MmioWrite32(UINTN Address, UINT32 Value) {
     Reg(Address)->Value=(Value&~0x80000000U) | (((Value&1) && !(ClockFailures&4) && !(Reg(0x0141A01C)->Value&0x80000000U))?0:0x80000000U);
     return Value;
   }
+  if(Address==0x04EF8808 && ++HsWrites==HsFail)return Value;
   Reg(Address)->Value=Value;return Value;
 }
 UINTN EFIAPI MicroSecondDelay(UINTN Us) { return Us; }
@@ -117,10 +119,11 @@ static void ResetState(void) {
   AttachState=0x20;Subtype=0x25;
   Reads=ControllerReads=Writes=Enables=Disables=PmicReads=0;
   FailRead=FailEnable=FailDisable=0;LocateStatus=EFI_SUCCESS;
+  Reg(0x04EF8808)->Value=0xA5A50000;
   NativeStopStatus=EFI_SUCCESS;
   CacheCleans=Fences=0;
   DrpEnables=DrpRestores=DrpFails=DrpRestoreFails=DrpAttach=0;
-  ClockFailures=IgnoreClockRestore=0;InitialRoot=0;
+  ClockFailures=IgnoreClockRestore=0;InitialRoot=0;HsWrites=HsFail=0;
   for (unsigned I=0;I<6;I++) Regs[I].Value=1;
   Reg(0x0141A004)->Value=0x80000000;
   Reg(0x016130B4)->Value=0x20;Reg(0x04E0C120)->Value=0x5533330A;
@@ -279,6 +282,26 @@ static void DrpCases(void) {
   DrpRestoreFails=0;LaurelUsbHostCleanup();assert(!mTypecChanged && Mode==2);Cases++;
 }
 static void ClockCases(void) {
+  // HS-only clock switching preserves unrelated bits and restores its snapshot.
+  ResetState();assert(LaurelUsbHostPrepare()==EFI_SUCCESS);
+  assert(Reg(0x04EF8808)->Value==0xA5A50009 && mHsClockChanged);
+  assert(LaurelUsbHostCleanup()==EFI_SUCCESS && Reg(0x04EF8808)->Value==0xA5A50000);
+  assert(!mHsClockChanged);Cases++;
+  ResetState();Reg(0x04EF8808)->Value=0xA5A50009;
+  assert(LaurelUsbHostPrepare()==EFI_SUCCESS && !mHsClockChanged);
+  assert(LaurelUsbHostCleanup()==EFI_SUCCESS && Reg(0x04EF8808)->Value==0xA5A50009);Cases++;
+  ResetState();Reg(0x04EF8808)->Value=MAX_UINT32;
+  assert(LaurelUsbHostPrepare()==EFI_NOT_READY && !Enables && !mHsClockChanged);Cases++;
+
+  for(unsigned F=1;F<=3;F++) {
+    ResetState();HsFail=F;
+    assert(LaurelUsbHostPrepare()==EFI_DEVICE_ERROR && !Enables && !mHsClockChanged);
+    assert(Reg(0x04EF8808)->Value==0xA5A50000 && !mUsbChanged);Cases++;
+  }
+  ResetState();assert(LaurelUsbHostPrepare()==EFI_SUCCESS);HsFail=4;
+  assert(LaurelUsbHostCleanup()==EFI_DEVICE_ERROR && mHsClockChanged && mUsbChanged);
+  HsFail=0;assert(LaurelUsbHostCleanup()==EFI_SUCCESS && !mHsClockChanged && !mUsbChanged);
+  assert(Reg(0x04EF8808)->Value==0xA5A50000);Cases++;
   // Model independent read-only halt fields rather than echoing written data.
   ResetState();Reg(0x0141D008)->Value=0x80000000;
   Reg(0x0141A010)->Value=0x90002221;

@@ -27,11 +27,49 @@ extern EFI_STATUS LaurelUsbNativeStop(VOID);
 #define GCC_MASTER_CFG 0x0141A020U
 #define USB_GDSC 0x0141A004U
 #define QUSB_POWER 0x016130B4U
+#define QSCRATCH_GENERAL (USB_BASE + 0xF8808)
+#define HS_CLOCK_MASK 0x109U
 STATIC LAUREL_PMIC_PROTOCOL *mUsbPmic;
 STATIC UINT32 mSavedGctl, mSavedPhycfg, mSavedDctl;
 STATIC BOOLEAN mUsbChanged, mOtgWasOn;
 STATIC BOOLEAN mTypecChanged;
 STATIC UINT32 mClockChanges, mSavedPhyEnable, mSavedMasterEnable, mSavedRootEnable;
+STATIC UINT32 mSavedHsClock;
+STATIC BOOLEAN mHsClockChanged;
+
+STATIC EFI_STATUS WriteHsBits(UINT32 Mask, UINT32 Bits) {
+  UINT32 Value = MmioRead32(QSCRATCH_GENERAL);
+  if (Value == MAX_UINT32) return EFI_DEVICE_ERROR;
+  MmioWrite32(QSCRATCH_GENERAL, (Value & ~Mask) | Bits);
+  return (MmioRead32(QSCRATCH_GENERAL) & Mask) == Bits ? EFI_SUCCESS : EFI_DEVICE_ERROR;
+}
+
+STATIC EFI_STATUS SwitchHsClock(UINT32 Bits) {
+  EFI_STATUS Status;
+  // Exact Mi A3 dwc3-msm.c POST_RESET sequence for maximum-speed=high-speed:
+  // gate PIPE, select UTMI + software PHY status, then ungate. Preserve every
+  // other QSCRATCH bit. No SuperSpeed PHY/PLL initialization is attempted.
+  Status = WriteHsBits(0x100, 0x100);
+  if (EFI_ERROR(Status)) return Status;
+  MicroSecondDelay(3);
+  Status = WriteHsBits(9, Bits & 9);
+  if (EFI_ERROR(Status)) return Status;
+  MicroSecondDelay(3);
+  return WriteHsBits(0x100, Bits & 0x100);
+}
+
+STATIC EFI_STATUS PrepareHsClock(VOID) {
+  UINT32 Value = MmioRead32(QSCRATCH_GENERAL);
+  EFI_STATUS Status;
+  Print(L"[USB] HS-only QSCRATCH before=%08x\n", Value);
+  if (Value == MAX_UINT32) return EFI_NOT_READY;
+  if ((Value & HS_CLOCK_MASK) == 9) return EFI_SUCCESS;
+  mSavedHsClock = Value & HS_CLOCK_MASK;
+  mHsClockChanged = TRUE;
+  Status = SwitchHsClock(9);
+  Print(L"[USB] HS-only QSCRATCH after=%08x (%r)\n", MmioRead32(QSCRATCH_GENERAL), Status);
+  return Status;
+}
 
 STATIC EFI_STATUS RestoreClockBit(UINTN Address, UINT32 Mask, UINT32 Saved) {
   UINT32 Value = MmioRead32(Address);
@@ -133,6 +171,14 @@ EFI_STATUS LaurelUsbHostCleanup(VOID) {
   }
   if (mUsbChanged) {
     if (!mOtgWasOn && mUsbPmic != NULL) Status = mUsbPmic->SetOtg(FALSE);
+    if (mHsClockChanged) {
+      EFI_STATUS Restore = SwitchHsClock(mSavedHsClock);
+      if (EFI_ERROR(Restore)) {
+        Print(L"[USB] HS-only clock restore unconfirmed: %r\n", Restore);
+        return Restore; // Keep ownership and source clocks for another attempt.
+      }
+      mHsClockChanged = FALSE;
+    }
     MmioWrite32(USB_GCTL, mSavedGctl);
     MmioWrite32(USB_PHYCFG, mSavedPhycfg);
     MmioWrite32(USB_DCTL, mSavedDctl);
@@ -162,7 +208,7 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   UINTN I;
   // Preserve the original snapshot if a caller retries without cleanup.
   // Clearing the mailbox or snapshot here would lose rollback ownership.
-  if (mUsbChanged || mTypecChanged || mClockChanges != 0) return EFI_ALREADY_STARTED;
+  if (mUsbChanged || mTypecChanged || mClockChanges != 0 || mHsClockChanged) return EFI_ALREADY_STARTED;
   PublishUsbState(0);
   Status = gBS->LocateProtocol(&gLaurelPmicProtocolGuid, NULL, (VOID **)&mUsbPmic);
   if (EFI_ERROR(Status)) return Status;
@@ -276,6 +322,8 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
        Runtime < Doorbell + (Slots + 1) * 4)) {
     Status = EFI_DEVICE_ERROR; goto Failed;
   }
+  Status = PrepareHsClock();
+  if (EFI_ERROR(Status)) goto Failed;
   Status = mUsbPmic->SetOtg(TRUE);
   if (EFI_ERROR(Status)) goto Failed;
   // ACPI remains hidden until mode, capabilities and PMIC readback all pass.
