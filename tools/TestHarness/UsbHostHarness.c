@@ -22,10 +22,11 @@ static REG Regs[] = {
   {0x01613008,0},{0x0161300C,0},{0x01613010,0},{0x0161309C,0},
   {0x01613004,0},{0x0161301C,0},{0x01613018,0},
   {0x04E0C120,0x5533330A},
-  {0x04E0C110,0x2000},{0x04E0C11C,0},{0x04E0C12C,0x10},{0x04E0C19C,0},{0x04E0C200,0x140},{0x04E0C2C0,0x00020001},{0x04E0C630,0x20},{0x04E0C704,0x80000000},
+  {0x04E0C100,0x0000000E},{0x04E0C104,0x00000300},
+  {0x04E0C110,0x2000},{0x04E0C11C,0},{0x04E0C12C,0x10},{0x04E0C19C,0},{0x04E0C200,0x140},{0x04E0C2C0,0x00000002},{0x04E0C630,0x20},{0x04E0C704,0x80000000},
   {0x04E0C70C,1U<<22},{0x04E00000,0x01000040},{0x04E00004,0x02000120},
   {0x04E00014,0x3000},{0x04E00018,0x2000},
-  {LAUREL_USB_STATE_ADDRESS,0},{0x04EF8808,0},{0x04EF8828,0}
+  {LAUREL_USB_STATE_ADDRESS,0},{0x04EF8808,0}
   ,{0x0141A01C,0},{0x0141A020,0x108}
 };
 static UINT8 Typec, Mode, SourceType, Otg;
@@ -133,7 +134,8 @@ static void ResetState(void) {
   for (unsigned I=0;I<6;I++) Regs[I].Value=1;
   Reg(0x0141A004)->Value=0x80000000;
   Reg(0x016130B4)->Value=0x20;Reg(0x04E0C120)->Value=0x5533330A;
-  Reg(0x04E0C110)->Value=0x2000;Reg(0x04E0C11C)->Value=0x10;Reg(0x04E0C12C)->Value=0x00000010;Reg(0x04E0C19C)->Value=0x20;Reg(0x04E0C630)->Value=0x00000020;Reg(0x04EF8828)->Value=0x04;Reg(0x04E0C200)->Value=0x140;Reg(0x04E0C2C0)->Value=0x00020001;
+  Reg(0x04E0C100)->Value=0x0000000E;Reg(0x04E0C104)->Value=0x00000300;
+  Reg(0x04E0C110)->Value=0x2001;Reg(0x04E0C11C)->Value=0x10;Reg(0x04E0C12C)->Value=0x00000010;Reg(0x04E0C19C)->Value=0x20;Reg(0x04E0C630)->Value=0x00000020;Reg(0x04E0C200)->Value=0x140;Reg(0x04E0C2C0)->Value=0x00000002;
   Reg(0x04E0C704)->Value=0x80000000;Reg(0x04E0C70C)->Value=1U<<22;
   Reg(0x04E00000)->Value=0x01000040;Reg(0x04E00004)->Value=0x02000120;
   Reg(0x04E00014)->Value=0x3000;Reg(0x04E00018)->Value=0x2000;
@@ -143,27 +145,30 @@ static void ResetState(void) {
   mClockChanges=0;
 }
 static void Restored(void) {
-  assert(Reg(0x04E0C110)->Value==0x2000);
+  assert(Reg(0x04E0C100)->Value==0x0000000E);
+  assert(Reg(0x04E0C104)->Value==0x00000300);
+  assert(Reg(0x04E0C110)->Value==0x2001);
   assert(Reg(0x04E0C11C)->Value==0x10);
   assert(Reg(0x04E0C12C)->Value==0x00000010);
   assert(Reg(0x04E0C19C)->Value==0x20);
   assert(Reg(0x04E0C630)->Value==0x00000020);
-  assert(Reg(0x04EF8828)->Value==0x04);
   assert(Reg(0x04E0C200)->Value==0x140);
-  assert(Reg(0x04E0C2C0)->Value==0x00020001);
+  assert(Reg(0x04E0C2C0)->Value==0x00000002);
   assert(Reg(0x04E0C704)->Value==0x80000000);
   assert(Reg(LAUREL_USB_STATE_ADDRESS)->Value==0);
 }
 static void Smoke(void) {
   ResetState();assert(LaurelUsbHostPrepare()==EFI_SUCCESS);
   assert(Reg(LAUREL_USB_STATE_ADDRESS)->Value==LAUREL_USB_READY && Otg==1);
-  assert((Reg(0x04E0C11C)->Value & 0x01038000U)==0x01038000U);
+  assert(Reg(0x04E0C100)->Value==0x2222000EU);
+  assert(Reg(0x04E0C104)->Value==0x00001700U);
+  assert(Reg(0x04E0C110)->Value==0x1000U);
+  assert(Reg(0x04E0C11C)->Value==0x850C1802U);
   assert(Reg(0x04E0C12C)->Value==0x0D00C010U);
   assert((Reg(0x04E0C19C)->Value & 0x00004000U)==0x00004000U);
   assert(Reg(0x04E0C200)->Value==0x00002400U);
-  assert((Reg(0x04E0C2C0)->Value & (1U << 17))==0U && (Reg(0x04E0C2C0)->Value & 0x030C0001U)==0x030C0001U);
+  assert(Reg(0x04E0C2C0)->Value==0x030E0002U);
   assert(Reg(0x04E0C630)->Value==0x8C80C8A0U);
-  assert((Reg(0x04EF8828)->Value & 0x18U)==0x18U);
   assert(CacheCleans==2 && MailboxFences==2);
   LaurelUsbHostCleanup();Restored();assert(Otg==0);
   assert(CacheCleans==3 && MailboxFences==3);

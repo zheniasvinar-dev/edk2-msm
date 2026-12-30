@@ -59,29 +59,32 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "XIAOMI", "MIA36125", 1) {
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Shared) { 287 }
             })
             // DWC3 global & QSCRATCH registers (within 0x04E00000..0x04E0FFFF so USBXHCI can also read DWC3_GSNPSID at +0xC120)
-            // for USBXHCI post-reset _DSM Function 1 (re-applies Host mode, GUCTL REFCLKPER=52ns + USBHSTINAUTORETRYEN,
-            // GFLADJ=0x8C80C8A0 for 19.2 MHz SOF, 8-bit UTMI USBTRDTIM=9, STAR 9001415732, and PIPE3 host flags).
-            OperationRegion (DWCR, SystemMemory, 0x04E0C110, 0x524)
+            // for USBXHCI post-reset _DSM Function 1 (exact live-working SM6125 Linux DWC3 host register parity:
+            // GSBUSCFG0=0x2222000E, GSBUSCFG1=0x00001700, GCTL Host + DSBLCLKGTNG=0, GUCTL1=0x850C1802 without
+            // parkmode disables, GUCTL REFCLKPER=52ns + USBHSTINAUTORETRYEN, GFLADJ=0x8C80C8A0, 8-bit UTMI USBTRDTIM=9,
+            // and PIPE3 SUSPHY=1 so unused SS PHY stays suspended on HS-only Mi A3).
+            OperationRegion (DWCR, SystemMemory, 0x04E0C100, 0x534)
             Field (DWCR, DWordAcc, NoLock, Preserve) {
+                GSB0, 32,
+                GSB1, 32,
+                Offset (0x10),
                 GCTL, 32,
-                Offset (0x0C),
-                GUC1, 32,
                 Offset (0x1C),
+                GUC1, 32,
+                Offset (0x2C),
                 GUCT, 32,
-                Offset (0x8C),
+                Offset (0x9C),
                 GUC2, 32,
-                Offset (0xF0),
+                Offset (0x100),
                 PHYC, 32,
-                Offset (0x1B0),
+                Offset (0x1C0),
                 PIPC, 32,
-                Offset (0x520),
+                Offset (0x530),
                 GFLA, 32
             }
-            OperationRegion (QSCR, SystemMemory, 0x04EF8808, 0x24)
+            OperationRegion (QSCR, SystemMemory, 0x04EF8808, 0x04)
             Field (QSCR, DWordAcc, NoLock, Preserve) {
-                QGEN, 32,
-                Offset (0x20),
-                QCGC, 32
+                QGEN, 32
             }
             Method (_DSM, 4, Serialized) {
                 If (Arg0 == ToUUID ("ce2ee385-00e6-48cb-9f05-2edb927c4899")) {
@@ -95,14 +98,15 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "XIAOMI", "MIA36125", 1) {
                         }
                         Case (1) {
                             If (UHRD == 0x58484349) {
+                                GSB0 = 0x2222000E
+                                GSB1 = 0x00001700
                                 PHYC = ((PHYC & 0xFFFFC2B7) | 0x00002400)
-                                PIPC = ((PIPC & 0xFFFDFFFF) | 0x030C0000)
+                                PIPC = (PIPC | 0x030E0000)
                                 GUCT = ((GUCT & 0x003FFFFF) | 0x0D00C000)
-                                GUC1 = (GUC1 | 0x01038000)
+                                GUC1 = 0x850C1802
                                 GUC2 = (GUC2 | 0x00004000)
                                 GFLA = 0x8C80C8A0
-                                GCTL = ((GCTL & 0xFFFFCFFF) | 0x00001001)
-                                QCGC = (QCGC | 0x00000018)
+                                GCTL = ((GCTL & 0xFFFFCFFE) | 0x00001000)
                                 QGEN = (QGEN | 0x00000100)
                                 Stall (5)
                                 QGEN = (QGEN | 0x00000009)
@@ -121,6 +125,26 @@ DefinitionBlock ("Dsdt.aml", "DSDT", 2, "XIAOMI", "MIA36125", 1) {
                 }
                 Return (Buffer (One) { 0x00 })
             }
+        }
+#endif
+#if defined(LAUREL_GUI_BOOT) && LAUREL_GUI_BOOT
+        // FocalTech FT3518 touchscreen behind QUPv3 GENI I2C2 (0x04A88000, 0x4000).
+        // LaurelTouchDxe powers 3.3V VDD (GPIO83), releases reset (GPIO87), enables
+        // QUP0 SE2 clocks, probes FT3518 (0x38), quiesces GENI at ExitBootServices,
+        // and publishes TCRD == 0x54434830 ("TCH0") only if hardware probe succeeded.
+        OperationRegion (TCHS, SystemMemory, 0x8FF70108, 4)
+        Field (TCHS, DWordAcc, NoLock, Preserve) { TCRD, 32 }
+        Device (TCH0) {
+            Name (_HID, "LAUR3518")
+            Name (_UID, Zero)
+            Name (_CCA, Zero)
+            Method (_STA, 0, NotSerialized) {
+                If (TCRD == 0x54434830) { Return (0x0F) }
+                Return (Zero)
+            }
+            Name (_CRS, ResourceTemplate () {
+                Memory32Fixed (ReadWrite, 0x04A88000, 0x4000)
+            })
         }
 #endif
         Device (CP00) { Name (_HID, "ACPI0007") Name (_UID, 0) Name (_STA, 0x0F) }

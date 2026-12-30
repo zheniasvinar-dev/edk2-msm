@@ -9,6 +9,7 @@
 #include <Protocol/DevicePath.h>
 #include <Guid/EventGroup.h>
 #include <Library/BaseLib.h>
+#include <Library/CacheMaintenanceLib.h>
 #include <Library/DebugLib.h>
 #include <Library/IoLib.h>
 #include <Library/TimerLib.h>
@@ -112,6 +113,10 @@
 #define FT_MAX_X                 720U
 #define FT_MAX_Y                 1560U
 #define FT_MAX_CONSECUTIVE_ERRS  12U
+// ACPI NVS mailbox inside Port State (0x8FF70000..0x8FF7FFFF):
+//   0x8FF70100 = XHC0 USB, 0x8FF70104 = UFS0, 0x8FF70108 = TCH0 FT3518.
+#define LAUREL_TOUCH_STATE_ADDRESS 0x8FF70108U
+#define LAUREL_TOUCH_READY         0x54434830U
 
 STATIC EFI_ABSOLUTE_POINTER_MODE mMode = {
   0, 0, 0,
@@ -424,6 +429,12 @@ STATIC LAUREL_TOUCH_PATH mPath = {
   {END_DEVICE_PATH_TYPE, END_ENTIRE_DEVICE_PATH_SUBTYPE, {sizeof(EFI_DEVICE_PATH_PROTOCOL), 0}}
 };
 
+STATIC VOID PublishTouchState(UINT32 Value) {
+  MmioWrite32(LAUREL_TOUCH_STATE_ADDRESS, Value);
+  WriteBackDataCacheRange((VOID *)(UINTN)LAUREL_TOUCH_STATE_ADDRESS, sizeof(UINT32));
+  MemoryFence();
+}
+
 EFI_STATUS EFIAPI LaurelTouchEntry(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
   EFI_STATUS Status = EFI_NOT_FOUND;
   EFI_HANDLE Handle = NULL;
@@ -431,6 +442,7 @@ EFI_STATUS EFIAPI LaurelTouchEntry(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *Sys
   UINTN Try;
   (VOID)ImageHandle; (VOID)SystemTable;
 
+  PublishTouchState(0);
   Status = EnableGeniClocks();
   if (EFI_ERROR(Status)) {
     DEBUG((DEBUG_ERROR, "[LAUREL] Touch GENI clocks failed: %r\n", Status));
@@ -453,6 +465,7 @@ EFI_STATUS EFIAPI LaurelTouchEntry(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *Sys
     DEBUG((DEBUG_ERROR, "[LAUREL] FT3518 probe failed: %r chip_id=0x%02x\n", Status, ChipId));
     return EFI_SUCCESS;
   }
+  PublishTouchState(LAUREL_TOUCH_READY);
   DEBUG((DEBUG_INFO, "[LAUREL] FT3518 touchscreen ready (chip_id=0x%02x)\n", ChipId));
 
   mAbsPtr.Reset = TouchReset;
