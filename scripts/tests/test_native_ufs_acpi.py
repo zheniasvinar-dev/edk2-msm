@@ -24,22 +24,27 @@ class NativeUfsAcpi(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             aml=self.compile(Path(folder),0).read_bytes()
             self.assertNotIn(b'UFS0',aml)
-            self.assertNotIn(b'PRP0001',aml)
+            self.assertNotIn(b'QCOM24A5',aml)
+            self.assertNotIn(b'DEV0',aml)
 
-    def test_resources_class_and_handoff_gate(self):
+    def test_resources_qcom24a5_and_handoff_gate(self):
         with tempfile.TemporaryDirectory() as folder:
             p=Path(folder);aml=self.compile(p,1);data=aml.read_bytes()
-            # Decode contract includes fixed HCI aperture and Edge/ActiveHigh/
-            # Exclusive GSIV388; not Linux virtual IRQ13 or hex misread164.
-            self.assertIn(b'\x86\x09\x00\x01'+struct.pack('<II',0x04804000,0x3000),data)
-            self.assertIn(b'\x89\x06\x00\x03\x01'+struct.pack('<I',388),data)
-            self.assertNotIn(b'QCOM24A5',data)
+            # Decode contract includes full UFS subsystem aperture (HCI+PHY+ICE:
+            # 0x04804000..0x04817FFF, length 0x14000) and Level/ActiveHigh/Exclusive
+            # GSIV 388, matching Mi A3 /proc/iomem and working Mu-Qcom SM6225 fog.
+            self.assertIn(b'\x86\x09\x00\x01'+struct.pack('<II',0x04804000,0x14000),data)
+            self.assertIn(b'\x89\x06\x00\x01\x01'+struct.pack('<I',388),data)
+            self.assertIn(b'QCOM24A5\0',data)
+            self.assertIn(b'DEV0',data)
             test=p/'test.asl'
             test.write_text(r'''
 DefinitionBlock ("", "SSDT", 2, "LAUREL", "UFSTEST", 1) {
   External (\_SB.UFRD, FieldUnitObj)
   External (\_SB.UFS0._STA, MethodObj)
-  External (\_SB.UFS0._CLS, PkgObj)
+  External (\_SB.UFS0._HID, StrObj)
+  External (\_SB.UFS0.DEV0._ADR, MethodObj)
+  External (\_SB.UFS0.DEV0._RMV, MethodObj)
   Method (TSTA, 0, Serialized) {
     Store (Zero, \_SB.UFRD)
     If (\_SB.UFS0._STA () != Zero) { Return (0xE001) }
@@ -49,9 +54,9 @@ DefinitionBlock ("", "SSDT", 2, "LAUREL", "UFSTEST", 1) {
     If (\_SB.UFS0._STA () != Zero) { Return (0xE003) }
     Store (0x55465349, \_SB.UFRD)
     If (\_SB.UFS0._STA () != 0x0F) { Return (0xE004) }
-    If (DerefOf (Index (\_SB.UFS0._CLS, Zero)) != One) { Return (0xE005) }
-    If (DerefOf (Index (\_SB.UFS0._CLS, One)) != 9) { Return (0xE006) }
-    If (DerefOf (Index (\_SB.UFS0._CLS, 2)) != One) { Return (0xE007) }
+    If (\_SB.UFS0._HID != "QCOM24A5") { Return (0xE005) }
+    If (\_SB.UFS0.DEV0._ADR () != 0x08) { Return (0xE006) }
+    If (\_SB.UFS0.DEV0._RMV () != Zero) { Return (0xE007) }
     Store (Zero, \_SB.UFRD)
     If (\_SB.UFS0._STA () != Zero) { Return (0xE008) }
     Return (0x6125)

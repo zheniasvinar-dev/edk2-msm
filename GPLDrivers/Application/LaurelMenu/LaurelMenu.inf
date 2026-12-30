@@ -29,8 +29,11 @@
   MemoryAllocationLib
 [Guids]
   gUefiShellFileGuid
+  gEfiFileInfoGuid
 [Protocols]
   gEfiSimpleFileSystemProtocolGuid
+  gEfiPartitionInfoProtocolGuid
+  gEfiBlockIoProtocolGuid
   gLaurelPmicProtocolGuid
   gEfiSimpleTextInProtocolGuid
   gEfiUsb2HcProtocolGuid

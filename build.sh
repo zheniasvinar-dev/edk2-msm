@@ -50,7 +50,7 @@ function _build(){
 	source "${_EDK2}/edksetup.sh"
 	[ -d "${WORKSPACE}" ]||mkdir "${WORKSPACE}"
 	set -x
-	make -C "${_EDK2}/BaseTools" \
+	make -C "${EDK_TOOLS_PATH}" \
         BUILD_CC="${BUILD_CC:-gcc}" BUILD_CXX="${BUILD_CXX:-g++}" \
         CC="${BUILD_CC:-gcc}" CXX="${BUILD_CXX:-g++}" || exit "$?"
 

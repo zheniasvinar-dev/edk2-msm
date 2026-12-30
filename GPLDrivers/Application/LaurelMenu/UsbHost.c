@@ -13,8 +13,22 @@
 extern EFI_STATUS LaurelUsbNativeStop(VOID);
 #define USB_BASE 0x04E00000U
 #define USB_GCTL (USB_BASE + 0xC110)
+#define USB_GUCTL1 (USB_BASE + 0xC11C)
+#define USB_GUCTL (USB_BASE + 0xC12C)
+#define USB_GUCTL2 (USB_BASE + 0xC19C)
+#define USB_GUCTL1_HOST_QUIRKS 0x01038000U
+#define USB_GUCTL_REFCLK_MASK 0xFFC00000U
+#define USB_GUCTL_HOST_SM6125 0x0D00C000U
+#define USB_GUCTL2_RST_ACTBITLATER 0x00004000U
 #define USB_ID (USB_BASE + 0xC120)
 #define USB_PHYCFG (USB_BASE + 0xC200)
+#define USB_PHYCFG_CLEAR_MASK ((1U << 3) | (1U << 6) | (1U << 8) | (0xFU << 10))
+#define USB_PHYCFG_TRDTIM_8BIT (9U << 10)
+#define USB_PIPECTL (USB_BASE + 0xC2C0)
+#define USB_PIPECTL_SUSPHY (1U << 17)
+#define USB_PIPECTL_SM6125_HOST 0x030C0000U
+#define USB_GFLADJ (USB_BASE + 0xC630)
+#define USB_GFLADJ_SM6125 0x8C80C8A0U
 #define USB_DCTL (USB_BASE + 0xC704)
 #define USB_DSTS (USB_BASE + 0xC70C)
 #define GCC_MASTER 0x0141A010U
@@ -26,16 +40,21 @@ extern EFI_STATUS LaurelUsbNativeStop(VOID);
 #define GCC_MASTER_CMD 0x0141A01CU
 #define GCC_MASTER_CFG 0x0141A020U
 #define USB_GDSC 0x0141A004U
-#define QUSB_POWER 0x016130B4U
+#define GCC_QUSB2PHY_BCR 0x0141C000U
+#define QUSB_BASE 0x01613000U
+#define QUSB_PLL_STATUS (QUSB_BASE + 0x38U)
+#define QUSB_POWER (QUSB_BASE + 0xB4U)
 #define QSCRATCH_GENERAL (USB_BASE + 0xF8808)
+#define QSCRATCH_CGCTL (USB_BASE + 0xF8828)
+#define QSCRATCH_CGCTL_RAM_CLK 0x18U
 #define HS_CLOCK_MASK 0x109U
 STATIC LAUREL_PMIC_PROTOCOL *mUsbPmic;
-STATIC UINT32 mSavedGctl, mSavedPhycfg, mSavedDctl;
+STATIC UINT32 mSavedGctl, mSavedGuctl, mSavedGuctl1, mSavedGuctl2, mSavedGfladj, mSavedCgctl, mSavedPhycfg, mSavedPipectl, mSavedDctl;
 STATIC BOOLEAN mUsbChanged, mOtgWasOn;
 STATIC BOOLEAN mTypecChanged;
 STATIC UINT32 mClockChanges, mSavedPhyEnable, mSavedMasterEnable, mSavedRootEnable;
 STATIC UINT32 mSavedHsClock;
-STATIC BOOLEAN mHsClockChanged;
+STATIC BOOLEAN mHsClockChanged, mQusbWoke;
 
 STATIC EFI_STATUS WriteHsBits(UINT32 Mask, UINT32 Bits) {
   UINT32 Value = MmioRead32(QSCRATCH_GENERAL);
@@ -56,6 +75,48 @@ STATIC EFI_STATUS SwitchHsClock(UINT32 Bits) {
   if (EFI_ERROR(Status)) return Status;
   MicroSecondDelay(3);
   return WriteHsBits(0x100, Bits & 0x100);
+}
+
+STATIC EFI_STATUS WakeQusb2Phy(VOID) {
+  // Exact Mi A3 (SM6125) phy-msm-qusb.c + device-live.dts qcom,qusb-phy-init-seq:
+  // When booted without a PC cable, ABL leaves QUSB2PHY_PORT_POWERDOWN bit 0 set
+  // (0x23 = CLAMP_N_EN | FREEZIO_N | POWER_DOWN). Reset, tune, clear POWER_DOWN,
+  // and verify QUSB2PHY_PLL_STATUS bit 5 (QUSB2PHY_PLL_LOCK = 0x20).
+  STATIC CONST UINT8 InitSeq[][2] = {
+    {0x80, 0xc8}, {0x84, 0x33}, {0x88, 0x83}, {0x8c, 0xc7},
+    {0x08, 0x30}, {0x0c, 0x79}, {0x10, 0x21}, {0x9c, 0x14},
+    {0x04, 0x80}, {0x1c, 0x9f}, {0x18, 0x00}
+  };
+  UINTN I;
+  UINT32 Pll = 0;
+  MmioWrite32(GCC_QUSB2PHY_BCR, 1U);
+  MemoryFence();
+  MicroSecondDelay(150);
+  MmioWrite32(GCC_QUSB2PHY_BCR, 0U);
+  MemoryFence();
+  MicroSecondDelay(150);
+  MmioWrite32(QUSB_POWER, 0x23U);
+  MemoryFence();
+  for (I = 0; I < ARRAY_SIZE(InitSeq); I++) {
+    MmioWrite32(QUSB_BASE + InitSeq[I][0], InitSeq[I][1]);
+  }
+  MemoryFence();
+  MmioWrite32(QUSB_POWER, 0x22U);
+  MemoryFence();
+  for (I = 0; I < 25; I++) {
+    MicroSecondDelay(20);
+    Pll = MmioRead32(QUSB_PLL_STATUS);
+    if ((Pll & 0x20U) != 0) break;
+  }
+  Print(L"[USB] QUSB2 cold wake: power=%08x pll=%08x\n",
+        MmioRead32(QUSB_POWER), Pll);
+  if ((Pll & 0x20U) == 0) {
+    MmioWrite32(QUSB_POWER, 0x23U);
+    MemoryFence();
+    return EFI_NOT_READY;
+  }
+  mQusbWoke = TRUE;
+  return EFI_SUCCESS;
 }
 
 STATIC EFI_STATUS PrepareHsClock(VOID) {
@@ -180,13 +241,24 @@ EFI_STATUS LaurelUsbHostCleanup(VOID) {
       mHsClockChanged = FALSE;
     }
     MmioWrite32(USB_GCTL, mSavedGctl);
+    MmioWrite32(USB_GUCTL, mSavedGuctl);
+    MmioWrite32(USB_GUCTL1, mSavedGuctl1);
+    MmioWrite32(USB_GUCTL2, mSavedGuctl2);
+    MmioWrite32(USB_GFLADJ, mSavedGfladj);
+    MmioWrite32(QSCRATCH_CGCTL, mSavedCgctl);
     MmioWrite32(USB_PHYCFG, mSavedPhycfg);
+    MmioWrite32(USB_PIPECTL, mSavedPipectl);
     MmioWrite32(USB_DCTL, mSavedDctl);
     // A failed/ambiguous PMIC disable must remain retryable. Keep the original
     // snapshot and block another preparation; never report a completed rollback.
     if (EFI_ERROR(Status)) {
       Print(L"[USB] OTG disable unconfirmed: %r; cleanup retry required.\n", Status);
     } else mUsbChanged = FALSE;
+  }
+  if (!EFI_ERROR(Status) && mQusbWoke) {
+    MmioWrite32(QUSB_POWER, 0x23U);
+    MemoryFence();
+    mQusbWoke = FALSE;
   }
   if (!EFI_ERROR(Status)) {
     Status = RestoreUsbClocks();
@@ -208,7 +280,7 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   UINTN I;
   // Preserve the original snapshot if a caller retries without cleanup.
   // Clearing the mailbox or snapshot here would lose rollback ownership.
-  if (mUsbChanged || mTypecChanged || mClockChanges != 0 || mHsClockChanged) return EFI_ALREADY_STARTED;
+  if (mUsbChanged || mTypecChanged || mClockChanges != 0 || mHsClockChanged || mQusbWoke) return EFI_ALREADY_STARTED;
   PublishUsbState(0);
   Status = gBS->LocateProtocol(&gLaurelPmicProtocolGuid, NULL, (VOID **)&mUsbPmic);
   if (EFI_ERROR(Status)) return Status;
@@ -278,10 +350,21 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
   Gctl = MmioRead32(USB_GCTL);
   Dctl = MmioRead32(USB_DCTL);
   Print(L"[USB] DWC3=%08x QUSB power=%08x GCTL=%08x\n", Id, Phy, Gctl);
+  if ((Id & 0xFFFF0000U) == 0x55330000U && Phy != MAX_UINT32 && ((Phy & 0xFFU) == 0x23U || (Phy & 0xFFU) == 0x21U)) {
+    Status = WakeQusb2Phy();
+    if (EFI_ERROR(Status)) goto Failed;
+    Phy = MmioRead32(QUSB_POWER);
+  }
   if ((Id & 0xFFFF0000U) != 0x55330000U || (Phy & 1) != 0 || (Gctl & (1U << 11)) != 0)
     { Status = EFI_NOT_READY; goto Failed; }
   mSavedGctl = Gctl;
+  mSavedGuctl = MmioRead32(USB_GUCTL);
+  mSavedGuctl1 = MmioRead32(USB_GUCTL1);
+  mSavedGuctl2 = MmioRead32(USB_GUCTL2);
+  mSavedGfladj = MmioRead32(USB_GFLADJ);
+  mSavedCgctl = MmioRead32(QSCRATCH_CGCTL);
   mSavedPhycfg = MmioRead32(USB_PHYCFG);
+  mSavedPipectl = MmioRead32(USB_PIPECTL);
   if ((mSavedPhycfg & (1U << 31)) != 0) { Status = EFI_NOT_READY; goto Failed; }
   mSavedDctl = Dctl;
   mOtgWasOn = (Otg & 1) != 0;
@@ -294,8 +377,18 @@ EFI_STATUS LaurelUsbHostPrepare(VOID) {
     }
     if (I == 2000) { Status = EFI_TIMEOUT; goto Failed; }
   }
-  // Live DT requires disable-clk-gating, dis_u2_susphy, dis_enblslpm.
-  MmioWrite32(USB_PHYCFG, mSavedPhycfg & ~((1U << 6) | (1U << 8)));
+  // Live working SM6125 Linux DWC3 host state (verified with 1A86:809D hub +
+  // Low-Speed mouse/keyboard): 8-bit UTMI USBTRDTIM=9 + dis_u2_susphy +
+  // dis_enblslpm, GUCTL REFCLKPER=52ns + USBHSTINAUTORETRYEN + RESBWHSEPS,
+  // GFLADJ=0x8C80C8A0 (19.2 MHz SOF), STAR 9001415732 in GUCTL1, GUCTL2
+  // RST_ACTBITLATER, PIPE3 host flags with SUSPHY cleared, and QSCRATCH CGCTL.
+  MmioWrite32(USB_PHYCFG, (mSavedPhycfg & ~USB_PHYCFG_CLEAR_MASK) | USB_PHYCFG_TRDTIM_8BIT);
+  MmioWrite32(USB_PIPECTL, (mSavedPipectl & ~USB_PIPECTL_SUSPHY) | USB_PIPECTL_SM6125_HOST);
+  MmioWrite32(USB_GUCTL, (mSavedGuctl & ~USB_GUCTL_REFCLK_MASK) | USB_GUCTL_HOST_SM6125);
+  MmioWrite32(USB_GUCTL1, mSavedGuctl1 | USB_GUCTL1_HOST_QUIRKS);
+  MmioWrite32(USB_GUCTL2, mSavedGuctl2 | USB_GUCTL2_RST_ACTBITLATER);
+  MmioWrite32(USB_GFLADJ, USB_GFLADJ_SM6125);
+  MmioWrite32(QSCRATCH_CGCTL, mSavedCgctl | QSCRATCH_CGCTL_RAM_CLK);
   MmioWrite32(USB_GCTL, (Gctl & ~(3U << 12)) | (1U << 12) | 1U);
   MicroSecondDelay(1000);
   Cap = MmioRead32(USB_BASE);

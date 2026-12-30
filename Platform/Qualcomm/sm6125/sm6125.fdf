@@ -224,6 +224,7 @@ APRIORI DXE {
   #
 !if $(LAUREL_GUI_BOOT) == 1
   INF GPLDrivers/Drivers/LaurelButtonsDxe/LaurelButtonsDxe.inf
+  INF GPLDrivers/Drivers/LaurelTouchDxe/LaurelTouchDxe.inf
   INF GPLDrivers/Application/LaurelMenu/LaurelMenu.inf
 !endif
 

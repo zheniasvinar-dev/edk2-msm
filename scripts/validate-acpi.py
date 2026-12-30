@@ -40,18 +40,19 @@ if args.expect_usb:
     assert usb, 'USB experiment missing its compiled ACPI node'
 if usb:
     # Compiled AML resources and ACPI NVS mailbox must match the board source.
-    assert struct.pack('<II',0x04e00000,0x8000) in tables['DSDT']
-    assert b'\x89\x06\x00\x0b\x01'+struct.pack('<I',287) in tables['DSDT'], 'USB GSIV287 must be Edge/ActiveHigh/Shared'
+    assert b'QCOM0304\0' in tables['DSDT']
+    assert struct.pack('<II',0x04e00000,0x10000) in tables['DSDT']
+    assert b'\x89\x06\x00\x09\x01'+struct.pack('<I',287) in tables['DSDT'], 'USB GSIV287 must be Level/ActiveHigh/Shared'
     assert struct.pack('<I',0x8ff70100) in tables['DSDT']
     assert struct.pack('<I',0x58484349) in tables['DSDT']
-native_ufs=b'PRP0001\0' in tables['DSDT']
+native_ufs=b'QCOM24A5\0' in tables['DSDT']
 assert native_ufs == args.expect_native_ufs, 'Unexpected native UFS ACPI exposure'
 if native_ufs:
-    assert struct.pack('<II',0x04804000,0x3000) in tables['DSDT']
-    assert struct.pack('<I',388) in tables['DSDT']
+    assert struct.pack('<II',0x04804000,0x14000) in tables['DSDT']
+    assert b'\x89\x06\x00\x01\x01'+struct.pack('<I',388) in tables['DSDT'], 'UFS GSIV388 test contract: Level/ActiveHigh/Exclusive'
+    assert b'DEV0' in tables['DSDT'], 'Missing UFS DEV0 child node'
     assert struct.pack('<I',0x8ff70104) in tables['DSDT']
     assert struct.pack('<I',0x55465349) in tables['DSDT']
-    assert b'QCOM24A5' not in tables['DSDT']
 print(json.dumps({'tables':{name:len(b) for name,b in tables.items()},'MPIDR':cpus,
                   'GICD':hex(distributor[0][0]),'GICR':hex(redistributor[0][0]),
                   'timer_GSIV':timer_values,'usb_xhci_experiment':usb,'native_ufs_experiment':native_ufs,

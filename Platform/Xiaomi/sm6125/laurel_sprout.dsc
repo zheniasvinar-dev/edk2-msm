@@ -24,6 +24,7 @@
 [Components.common]
   GPLDrivers/Application/LaurelMenu/LaurelMenu.inf
   GPLDrivers/Drivers/LaurelButtonsDxe/LaurelButtonsDxe.inf
+  GPLDrivers/Drivers/LaurelTouchDxe/LaurelTouchDxe.inf
 !endif
 
 [PcdsFixedAtBuild.common]

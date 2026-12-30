@@ -17,18 +17,22 @@ typedef struct { UINTN Address; UINT32 Value; } REG;
 static REG Regs[] = {
   {0x0141A010,1},{0x0141A014,1},{0x0141A018,1},
   {0x0141A080,1},{0x0141A084,1},{0x0141D008,1},{0x0141A004,0x80000000},
-  {0x016130B4,0x20},{0x04E0C120,0x5533330A},
-  {0x04E0C110,0x2000},{0x04E0C200,0x140},{0x04E0C704,0x80000000},
+  {0x0141C000,0},{0x01613038,0x20},{0x016130B4,0x20},
+  {0x01613080,0},{0x01613084,0},{0x01613088,0},{0x0161308C,0},
+  {0x01613008,0},{0x0161300C,0},{0x01613010,0},{0x0161309C,0},
+  {0x01613004,0},{0x0161301C,0},{0x01613018,0},
+  {0x04E0C120,0x5533330A},
+  {0x04E0C110,0x2000},{0x04E0C11C,0},{0x04E0C12C,0x10},{0x04E0C19C,0},{0x04E0C200,0x140},{0x04E0C2C0,0x00020001},{0x04E0C630,0x20},{0x04E0C704,0x80000000},
   {0x04E0C70C,1U<<22},{0x04E00000,0x01000040},{0x04E00004,0x02000120},
   {0x04E00014,0x3000},{0x04E00018,0x2000},
-  {LAUREL_USB_STATE_ADDRESS,0},{0x04EF8808,0}
+  {LAUREL_USB_STATE_ADDRESS,0},{0x04EF8808,0},{0x04EF8828,0}
   ,{0x0141A01C,0},{0x0141A020,0x108}
 };
 static UINT8 Typec, Mode, SourceType, Otg;
 static UINT8 AttachState, Subtype;
 static unsigned Reads, ControllerReads, Writes, Enables, Disables, PmicReads;
 static unsigned FailRead, FailEnable, FailDisable, Cases;
-static unsigned CacheCleans, Fences;
+static unsigned CacheCleans, Fences, MailboxFences;
 static unsigned DrpEnables, DrpRestores, DrpFails, DrpRestoreFails, DrpAttach;
 static EFI_STATUS LocateStatus;
 static EFI_STATUS NativeStopStatus;
@@ -72,7 +76,7 @@ VOID *EFIAPI WriteBackDataCacheRange(VOID *Address,UINTN Length) {
   assert((UINTN)Address==LAUREL_USB_STATE_ADDRESS && Length==sizeof(UINT32));
   CacheCleans++;return Address;
 }
-VOID EFIAPI MemoryFence(VOID) { assert(CacheCleans>Fences);Fences++; }
+VOID EFIAPI MemoryFence(VOID) { Fences++; if (CacheCleans > MailboxFences) MailboxFences++; }
 static EFI_STATUS EFIAPI ReadPmic(UINT8 Sid,UINT16 Address,UINT8 *Value) {
   assert(Sid==2);PmicReads++;
   if (FailRead==PmicReads) return EFI_DEVICE_ERROR;
@@ -121,13 +125,15 @@ static void ResetState(void) {
   FailRead=FailEnable=FailDisable=0;LocateStatus=EFI_SUCCESS;
   Reg(0x04EF8808)->Value=0xA5A50000;
   NativeStopStatus=EFI_SUCCESS;
-  CacheCleans=Fences=0;
+  CacheCleans=Fences=MailboxFences=0;
+  Reg(0x0141C000)->Value=0; Reg(0x01613038)->Value=0x20;
+  mQusbWoke=FALSE;
   DrpEnables=DrpRestores=DrpFails=DrpRestoreFails=DrpAttach=0;
   ClockFailures=IgnoreClockRestore=0;InitialRoot=0;HsWrites=HsFail=0;
   for (unsigned I=0;I<6;I++) Regs[I].Value=1;
   Reg(0x0141A004)->Value=0x80000000;
   Reg(0x016130B4)->Value=0x20;Reg(0x04E0C120)->Value=0x5533330A;
-  Reg(0x04E0C110)->Value=0x2000;Reg(0x04E0C200)->Value=0x140;
+  Reg(0x04E0C110)->Value=0x2000;Reg(0x04E0C11C)->Value=0x10;Reg(0x04E0C12C)->Value=0x00000010;Reg(0x04E0C19C)->Value=0x20;Reg(0x04E0C630)->Value=0x00000020;Reg(0x04EF8828)->Value=0x04;Reg(0x04E0C200)->Value=0x140;Reg(0x04E0C2C0)->Value=0x00020001;
   Reg(0x04E0C704)->Value=0x80000000;Reg(0x04E0C70C)->Value=1U<<22;
   Reg(0x04E00000)->Value=0x01000040;Reg(0x04E00004)->Value=0x02000120;
   Reg(0x04E00014)->Value=0x3000;Reg(0x04E00018)->Value=0x2000;
@@ -138,16 +144,40 @@ static void ResetState(void) {
 }
 static void Restored(void) {
   assert(Reg(0x04E0C110)->Value==0x2000);
+  assert(Reg(0x04E0C11C)->Value==0x10);
+  assert(Reg(0x04E0C12C)->Value==0x00000010);
+  assert(Reg(0x04E0C19C)->Value==0x20);
+  assert(Reg(0x04E0C630)->Value==0x00000020);
+  assert(Reg(0x04EF8828)->Value==0x04);
   assert(Reg(0x04E0C200)->Value==0x140);
+  assert(Reg(0x04E0C2C0)->Value==0x00020001);
   assert(Reg(0x04E0C704)->Value==0x80000000);
   assert(Reg(LAUREL_USB_STATE_ADDRESS)->Value==0);
 }
 static void Smoke(void) {
   ResetState();assert(LaurelUsbHostPrepare()==EFI_SUCCESS);
   assert(Reg(LAUREL_USB_STATE_ADDRESS)->Value==LAUREL_USB_READY && Otg==1);
-  assert(CacheCleans==2 && Fences==2);
+  assert((Reg(0x04E0C11C)->Value & 0x01038000U)==0x01038000U);
+  assert(Reg(0x04E0C12C)->Value==0x0D00C010U);
+  assert((Reg(0x04E0C19C)->Value & 0x00004000U)==0x00004000U);
+  assert(Reg(0x04E0C200)->Value==0x00002400U);
+  assert((Reg(0x04E0C2C0)->Value & (1U << 17))==0U && (Reg(0x04E0C2C0)->Value & 0x030C0001U)==0x030C0001U);
+  assert(Reg(0x04E0C630)->Value==0x8C80C8A0U);
+  assert((Reg(0x04EF8828)->Value & 0x18U)==0x18U);
+  assert(CacheCleans==2 && MailboxFences==2);
   LaurelUsbHostCleanup();Restored();assert(Otg==0);
-  assert(CacheCleans==3 && Fences==3);Cases++;
+  assert(CacheCleans==3 && MailboxFences==3);
+  // Blocker 1 regression: QUSB2 cold wake (0x23 -> 0x22 + PLL lock) and cleanup back to 0x23
+  ResetState(); Reg(0x016130B4)->Value=0x23; Reg(0x01613038)->Value=0x20;
+  assert(LaurelUsbHostPrepare()==EFI_SUCCESS);
+  assert(Reg(0x016130B4)->Value==0x22 && Reg(0x01613080)->Value==0xc8 && Reg(0x01613018)->Value==0x00 && mQusbWoke);
+  assert(LaurelUsbHostCleanup()==EFI_SUCCESS);
+  assert(Reg(0x016130B4)->Value==0x23 && !mQusbWoke);
+  // Blocker 1 regression: QUSB2 PLL lock timeout must fail and restore 0x23
+  ResetState(); Reg(0x016130B4)->Value=0x23; Reg(0x01613038)->Value=0x00;
+  assert(LaurelUsbHostPrepare()==EFI_NOT_READY);
+  assert(Reg(0x016130B4)->Value==0x23 && !mQusbWoke && Otg==0 && Reg(LAUREL_USB_STATE_ADDRESS)->Value==0);
+  Cases++;
 }
 static void Repeated(void) {
   ResetState();assert(LaurelUsbHostPrepare()==EFI_SUCCESS);

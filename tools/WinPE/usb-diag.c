@@ -20,6 +20,11 @@ static CONFIGRET (WINAPI *list_ids)(PCWSTR, PWCHAR, ULONG, ULONG);
 static CONFIGRET (WINAPI *locate)(PDEVINST, DEVINSTID_W, ULONG);
 static CONFIGRET (WINAPI *node_status)(PULONG, PULONG, DEVINST, ULONG);
 static CONFIGRET (WINAPI *node_property)(DEVINST, ULONG, PULONG, PVOID, PULONG, ULONG);
+static CONFIGRET (WINAPI *node_property2)(DEVINST, const DEVPROPKEY *, DEVPROPTYPE *, PBYTE, PULONG, ULONG);
+// DEVPKEY_Device_ProblemStatus, from Devpkey.h: read-only start-failure context.
+static const DEVPROPKEY problem_status_key = {
+  {0x4340a6c5, 0x93fa, 0x4706, {0x97,0x2c,0x7b,0x64,0x80,0x08,0xa5,0xa7}}, 12
+};
 
 void *memset(void *p, int c, size_t n) {
   volatile unsigned char *b = p;
@@ -52,6 +57,27 @@ static void wide(const WCHAR *s) {
   }
   b[i] = 0; text(b);
 }
+static void hex32(ULONG value) {
+  static const char digits[] = "0123456789ABCDEF";
+  char buffer[11] = "0x00000000";
+  for (unsigned i = 0; i < 8; i++) buffer[9-i] = digits[(value >> (4*i)) & 15];
+  text(buffer);
+}
+static void problem_status(DEVINST dev) {
+  DEVPROPTYPE type = 0;
+  ULONG size = sizeof(ULONG), status = 0;
+  text("    ProblemStatus=");
+  if (!node_property2) { text("unavailable API\r\n"); return; }
+  CONFIGRET result = node_property2(dev, &problem_status_key, &type,
+                                    (PBYTE)&status, &size, 0);
+  if (result == CR_SUCCESS && type == DEVPROP_TYPE_NTSTATUS && size == sizeof(status)) {
+    hex32(status); // Zero means no additional context, not a successful start.
+  } else {
+    text("unavailable CM="); number(result);
+    text(" type="); hex32(type); text(" bytes="); number(size);
+  }
+  text("\r\n");
+}
 static BOOL prefix(const WCHAR *s, const WCHAR *p) {
   while (*p) { if (*p++ != *s++) return FALSE; }
   return TRUE;
@@ -74,6 +100,122 @@ static void id_property(DEVINST dev, ULONG property, const char *label) {
   }
   text("\r\n");
 }
+// Read-only configuration evidence. These APIs release handles, not resources.
+static CONFIGRET (WINAPI *first_config)(PLOG_CONF, DEVINST, ULONG);
+static CONFIGRET (WINAPI *next_resource)(PRES_DES, RES_DES, RESOURCEID, PRESOURCEID, ULONG);
+static CONFIGRET (WINAPI *resource_size)(PULONG, RES_DES, ULONG);
+static CONFIGRET (WINAPI *resource_read)(RES_DES, PVOID, ULONG, ULONG);
+static CONFIGRET (WINAPI *free_resource_handle)(RES_DES);
+static CONFIGRET (WINAPI *free_config_handle)(LOG_CONF);
+static CONFIGRET (WINAPI *open_node_key)(DEVINST, REGSAM, ULONG, REGDISPOSITION, PHKEY, ULONG);
+static LSTATUS (WINAPI *query_value)(HKEY, LPCWSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
+static LSTATUS (WINAPI *close_key)(HKEY);
+static LSTATUS (WINAPI *open_key)(HKEY, LPCWSTR, DWORD, REGSAM, PHKEY);
+static union { MEM_DES memory; IRQ_DES irq; BYTE bytes[1024]; } resource_data;
+static union { DWORD value; WCHAR string[256]; BYTE bytes[512]; } registry_data;
+static void hex64(ULONGLONG value) {
+  static const char digits[] = "0123456789ABCDEF";
+  char buffer[19] = "0x0000000000000000";
+  for (unsigned i = 0; i < 16; i++) buffer[17-i] = digits[(value >> (4*i)) & 15];
+  text(buffer);
+}
+static void configuration_resources(DEVINST dev, ULONG kind, const char *label) {
+  LOG_CONF config;
+  RES_DES previous = 0;
+  CONFIGRET result;
+  text("    Resources "); text(label); text(": ");
+  if (!first_config || !next_resource || !resource_size || !resource_read ||
+      !free_resource_handle || !free_config_handle) { text("unavailable API\r\n"); return; }
+  result = first_config(&config, dev, kind);
+  if (result != CR_SUCCESS) { text("unavailable CM="); number(result); text("\r\n"); return; }
+  text("present (CM descriptors, not live Storport ConfigInfo)\r\n");
+  for (unsigned count = 0; count < 32; count++) {
+    RES_DES current;
+    RESOURCEID type = 0;
+    ULONG size = 0;
+    result = next_resource(&current, previous ? previous : (RES_DES)config, ResType_All, &type, 0);
+    if (previous) { free_resource_handle(previous); previous = 0; }
+    if (result != CR_SUCCESS) {
+      text("      enumeration CM="); number(result); text("\r\n"); break;
+    }
+    previous = current;
+    text("      type="); number(type);
+    result = resource_size(&size, current, 0);
+    if (result == CR_SUCCESS && size <= sizeof(resource_data))
+      result = resource_read(current, &resource_data, size, 0);
+    text(" bytes="); number(size);
+    if (result != CR_SUCCESS || size > sizeof(resource_data)) {
+      text(" unavailable CM="); number(result); text("\r\n"); continue;
+    }
+    if (type == ResType_Mem && size >= sizeof(MEM_DES)) {
+      text(" base="); hex64(resource_data.memory.MD_Alloc_Base);
+      text(" end="); hex64(resource_data.memory.MD_Alloc_End);
+      text(" flags="); hex32(resource_data.memory.MD_Flags);
+    } else if (type == ResType_IRQ && size >= sizeof(IRQ_DES)) {
+      text(" IRQ="); number(resource_data.irq.IRQD_Alloc_Num);
+      text(" flags="); hex32(resource_data.irq.IRQD_Flags);
+    } else text(" undecoded (short or unsupported descriptor)");
+    text("\r\n");
+    if (count == 31) text("      enumeration capped at 32; incomplete\r\n");
+  }
+  if (previous) free_resource_handle(previous);
+  free_config_handle(config);
+}
+static void registry_value(HKEY key, const WCHAR *name, const char *label, BOOL dword) {
+  DWORD type = 0, size = sizeof(registry_data);
+  LSTATUS result = query_value(key, name, NULL, &type, registry_data.bytes, &size);
+  text("      "); text(label); text("=");
+  if (result != ERROR_SUCCESS || size > sizeof(registry_data)) {
+    text("unavailable error="); number((DWORD)result);
+  } else if (dword && type == REG_DWORD && size == sizeof(DWORD)) {
+    hex32(registry_data.value);
+  } else if (!dword && type == REG_SZ && size >= sizeof(WCHAR) && size % sizeof(WCHAR) == 0) {
+    unsigned length = 0;
+    while (length < size/sizeof(WCHAR) && registry_data.string[length]) length++;
+    if (length == size/sizeof(WCHAR)) text("invalid unterminated REG_SZ");
+    else wide(registry_data.string);
+  } else { text("invalid type="); number(type); text(" bytes="); number(size); }
+  text("\r\n");
+}
+static void storage_configuration(DEVINST dev) {
+  ULONG type = 0, size = sizeof(ULONG), bus = 0;
+  CONFIGRET result;
+  HKEY key;
+  text("[UFS CONFIG V41] read-only; missing values are not zero\r\n");
+  result = node_property(dev, CM_DRP_LEGACYBUSTYPE, &type, &bus, &size, 0);
+  text("    LegacyBusType=");
+  if (result == CR_SUCCESS && type == REG_DWORD && size == sizeof(bus)) number(bus);
+  else { text("unavailable CM="); number(result); }
+  text(" (device property, not miniport ConfigInfo)\r\n");
+  configuration_resources(dev, ALLOC_LOG_CONF, "allocated");
+  configuration_resources(dev, BOOT_LOG_CONF, "boot");
+  if (!open_node_key || !query_value || !close_key) { text("    Registry unavailable API\r\n"); return; }
+  for (unsigned software = 0; software < 2; software++) {
+    text(software ? "    Driver software key\r\n" : "    Device hardware key\r\n");
+    result = open_node_key(dev, KEY_QUERY_VALUE, 0, RegDisposition_OpenExisting,
+                          &key, software ? CM_REGISTRY_SOFTWARE : CM_REGISTRY_HARDWARE);
+    if (result != CR_SUCCESS) { text("      unavailable CM="); number(result); text("\r\n"); continue; }
+    if (software) {
+      registry_value(key, L"InfPath", "InfPath", FALSE);
+      registry_value(key, L"InfSection", "InfSection", FALSE);
+      registry_value(key, L"DriverVersion", "DriverVersion", FALSE);
+    } else {
+      registry_value(key, L"FeatureFlags", "FeatureFlags", TRUE);
+      registry_value(key, L"HSSeries", "HSSeries", TRUE);
+    }
+    close_key(key);
+  }
+  if (open_key) {
+    LSTATUS status = open_key(HKEY_LOCAL_MACHINE,
+      L"SYSTEM\\CurrentControlSet\\Services\\storufs\\Parameters\\Device", 0, KEY_QUERY_VALUE, &key);
+    text("    Service Parameters/Device\r\n");
+    if (status == ERROR_SUCCESS) {
+      registry_value(key, L"FeatureFlags", "FeatureFlags", TRUE);
+      registry_value(key, L"HSSeries", "HSSeries", TRUE);
+      close_key(key);
+    } else { text("      unavailable error="); number((DWORD)status); text("\r\n"); }
+  }
+}
 static void status_line(const WCHAR *id, BOOL details) {
   DEVINST dev;
   ULONG flags = 0, problem = 0, type = 0, size;
@@ -91,9 +233,11 @@ static void status_line(const WCHAR *id, BOOL details) {
     }
   }
   text("\r\n");
+  if (problem) problem_status(dev);
   if (details && node_property) {
     id_property(dev, CM_DRP_HARDWAREID, "Hardware IDs");
     id_property(dev, CM_DRP_COMPATIBLEIDS, "Compatible IDs");
+    if (prefix(id, L"ACPI\\PRP0001\\") || prefix(id, L"ACPI\\QCOM24A5\\")) storage_configuration(dev);
   }
 }
 static void inventory(BOOL storage_only) {
@@ -107,7 +251,7 @@ static void inventory(BOOL storage_only) {
   for (WCHAR *id = ids; *id;) {
     BOOL u = prefix(id, L"USB\\"), h = prefix(id, L"HID\\");
     BOOL c = prefix(id, L"ACPI\\PNP0D10") || prefix(id, L"ACPI\\PNP0D15");
-    BOOL s = prefix(id, L"ACPI\\PRP0001") || prefix(id, L"SCSI\\") || prefix(id, L"STORAGE\\");
+    BOOL s = prefix(id, L"ACPI\\PRP0001") || prefix(id, L"ACPI\\QCOM24A5") || prefix(id, L"SCSI\\") || prefix(id, L"STORAGE\\");
     if ((!storage_only && (u || h || c)) || s) {
       status_line(id, storage_only); usb += u; hid += h; controllers += c; storage += s;
     }
@@ -170,13 +314,14 @@ static void keys(void) {
 void mainCRTStartup(void) {
   SYSTEM_INFO system;
   MEMORYSTATUSEX memory = {0};
-  HMODULE cm;
+  HMODULE cm, registry;
   STARTUPINFOW startup = {0};
   SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
   output = GetStdHandle(STD_OUTPUT_HANDLE);
   logfile = CreateFileW(L"X:\\laurel-usb-diag.log", FILE_APPEND_DATA,
     FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
   text("\r\n[LAUREL WINDOWS USB DIAGNOSTICS]\r\n");
+  text("[LAUREL STORAGE STATUS V41] UFS resources and registry, read-only\r\n");
   GetNativeSystemInfo(&system);
   text("ARM architecture="); number(system.wProcessorArchitecture);
   text(" processors="); number(system.dwNumberOfProcessors); text("\r\n");
@@ -192,6 +337,20 @@ void mainCRTStartup(void) {
   locate = (void *)GetProcAddress(cm, "CM_Locate_DevNodeW");
   node_status = (void *)GetProcAddress(cm, "CM_Get_DevNode_Status");
   node_property = (void *)GetProcAddress(cm, "CM_Get_DevNode_Registry_PropertyW");
+  node_property2 = (void *)GetProcAddress(cm, "CM_Get_DevNode_PropertyW");
+  first_config = (void *)GetProcAddress(cm, "CM_Get_First_Log_Conf");
+  next_resource = (void *)GetProcAddress(cm, "CM_Get_Next_Res_Des");
+  resource_size = (void *)GetProcAddress(cm, "CM_Get_Res_Des_Data_Size");
+  resource_read = (void *)GetProcAddress(cm, "CM_Get_Res_Des_Data");
+  free_resource_handle = (void *)GetProcAddress(cm, "CM_Free_Res_Des_Handle");
+  free_config_handle = (void *)GetProcAddress(cm, "CM_Free_Log_Conf_Handle");
+  open_node_key = (void *)GetProcAddress(cm, "CM_Open_DevNode_Key");
+  registry = LoadLibraryW(L"advapi32.dll");
+  if (registry) {
+    query_value = (void *)GetProcAddress(registry, "RegQueryValueExW");
+    close_key = (void *)GetProcAddress(registry, "RegCloseKey");
+    open_key = (void *)GetProcAddress(registry, "RegOpenKeyExW");
+  }
   if (!list_size || !list_ids || !locate || !node_status) {
     text("Required Configuration Manager API unavailable\r\n"); ExitProcess(3);
   }
